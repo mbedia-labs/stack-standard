@@ -113,8 +113,13 @@ cerrado, y el resto del CI sigue en los runners propios.
 Los jobs de un runner self-hosted comparten la red del host con sus servicios y con otros jobs que
 corren a la vez. Por eso un job nunca ocupa un puerto fijo del host:
 
-- Service containers sin puerto de host fijo: `ports: ["5432"]` (Docker elige uno libre) y la URL con
-  `${{ job.services.postgres.ports['5432'] }}`. Nada de `5432:5432`.
+- Service containers sin puerto de host fijo y solo en loopback: `ports: ["127.0.0.1::5432"]` (Docker
+  elige uno libre) y la URL con `${{ job.services.postgres.ports['5432'] }}`. Nada de `5432:5432`. El
+  contexto `job` no existe en el `env:` del job: la URL se escribe en `$GITHUB_ENV` en el primer step
+  (`echo "DATABASE_URL=postgresql://…@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/db" >> "$GITHUB_ENV"`)
+  o va en el `env:` de cada step.
+- Los smoke tests que arrancan una imagen con `--network host` y la sondean en un puerto fijo van en
+  `ubuntu-latest`: en un runner self-hosted chocarían con los servicios del host.
 - Servidores de test (Playwright `webServer`, `next start`, APIs): puerto libre elegido en el propio job
   (por ejemplo `PORT=$(node -e "const s=require('net').createServer().listen(0,()=>{console.log(s.address().port);s.close()})")`),
   pasado por variable de entorno al config.
