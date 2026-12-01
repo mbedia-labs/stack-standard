@@ -17,7 +17,7 @@
   "labels": ["dependencies"],
   "prConcurrentLimit": 0,
   "prHourlyLimit": 0,
-  "dependencyDashboard": true,
+  "dependencyDashboard": { "enabled": true },
   "platformAutomerge": false,
   "lockFileMaintenance": {
     "enabled": true,
@@ -27,13 +27,13 @@
   "vulnerabilityAlerts": {
     "schedule": ["at any time"],
     "minimumReleaseAge": null,
-    "automerge": true
+    "automerge": false
   },
   "packageRules": [
     {
-      "description": "All non-major npm updates in one PR, automerged into stg once CI passes",
+      "description": "All non-major npm updates (including digest pins) in one PR, automerged into stg once CI passes",
       "matchManagers": ["npm"],
-      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest", "digest"],
       "groupName": "all non-major dependencies",
       "groupSlug": "all-non-major",
       "automerge": true
@@ -41,7 +41,7 @@
     {
       "description": "GitHub Actions (SHA-pinned with tag comment) in one PR, automerged once CI passes",
       "matchManagers": ["github-actions"],
-      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest", "digest"],
       "groupName": "github actions",
       "groupSlug": "github-actions",
       "automerge": true
@@ -57,12 +57,13 @@
     {
       "description": "Docker images (Dockerfile, docker-compose): non-major updates automerged into stg once CI passes, one PR per image",
       "matchManagers": ["dockerfile", "docker-compose"],
-      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest", "digest"],
       "automerge": true
     },
     {
-      "description": "Majors are always reviewed by a human",
+      "description": "Majors are always reviewed by a human and open no PR (and run no CI) until approved on the Dependency Dashboard",
       "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true,
       "automerge": false
     }
   ]

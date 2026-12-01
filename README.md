@@ -14,12 +14,26 @@ Renovate, Node y pnpm. Este repo es la única fuente de verdad; los repos solo l
 
 | Cuándo | Qué |
 |---|---|
-| Lunes antes de las 5:00 (Europe/Madrid) | Renovate abre un PR agrupado con minor, patch, pin y digest contra `stg`. Si el CI pasa, se fusiona solo. Igual con el runtime de Node y las imágenes Docker (un PR por imagen). Los mayores van en PRs separados, siempre con revisión manual. |
+| Lunes antes de las 5:00 (Europe/Madrid) | Renovate abre un PR agrupado con minor, patch, pin y digest contra `stg`. Si el CI pasa, se fusiona solo en la siguiente ejecución de Renovate (el mismo lunes). Igual con el runtime de Node y las imágenes Docker (un PR por imagen). Los mayores no abren PR: esperan aprobación en el Dependency Dashboard (ver [Mayores](#mayores)). |
 | Jueves 06:00 UTC | `promote-stg-to-main` hace fast-forward de `main` al commit más reciente de `stg` con todo en verde y lanza el deploy de producción. Si `main` ha divergido (hotfix), falla y avisa. |
 
 La promoción lleva a producción **todo** lo que está en verde en `stg`, no solo las dependencias.
 
-Las alertas de seguridad no esperan: Renovate las abre en cualquier momento, sin `minimumReleaseAge`, con automerge.
+Las alertas de seguridad no esperan: Renovate las abre en cualquier momento, sin `minimumReleaseAge`.
+No se fusionan solas: una versión recién publicada es justo la que no ha pasado la espera que filtra
+paquetes comprometidos, así que siempre las revisa una persona.
+
+Con `rebaseWhen: conflicted`, un PR en verde no se vuelve a probar si `stg` cambia; solo se rebasa si
+hay conflicto. Dos PRs fusionados seguidos pueden no haberse probado juntos: lo detecta el CI del push
+a `stg`, y la promoción nunca lleva a producción un commit de `stg` en rojo. Un PR en rojo se queda
+abierto hasta que cambia (versión nueva, conflicto o rebase pedido en el PR).
+
+## Mayores
+
+Los mayores (también el de Node) no abren PR ni gastan CI hasta que se aprueban marcando su casilla en
+la sección *Pending Approval* del Dependency Dashboard del repo. Al aprobarlo, Renovate abre el PR y
+nunca lo fusiona solo. Cerrar un PR de Renovate sin fusionarlo hace que ignore esa versión: para
+descartarlo, mejor dejarlo sin aprobar.
 
 ## Uso en un repo
 
@@ -61,7 +75,7 @@ jobs:
     uses: mbedia-labs/stack-standard/.github/workflows/promote-stg-to-main.yml@<sha> # vX.Y.Z
     with:
       deploy_workflow: deploy.yml                 # varios: "deploy.yml deploy-web.yml"
-      runner: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+      runner: <org>-ci                            # runner self-hosted de la cuenta
       # deploy_fields: "environment=production"   # inputs extra del deploy
       # pass_sha: true                            # añade sha=<commit promocionado>
 ```
@@ -74,6 +88,25 @@ no redesplegar lo que no ha cambiado, aplica el filtro `on.push.paths` (o `paths
 workflow a los ficheros cambiados desde el `main` anterior, con las mismas reglas de glob que GitHub. Un
 deploy sin filtro se lanza siempre. Por eso hay que listar en `deploy_workflow` todos los deploys de
 producción, también los que solo cambian de vez en cuando (por ejemplo una imagen de terceros).
+
+## Runners
+
+| Qué | Dónde |
+|---|---|
+| Jobs de ramas `renovate/*` (el CI de los PRs de Renovate) | GitHub-hosted (`ubuntu-latest`) |
+| Todo lo demás: CI de PRs propios, push a `stg`/`main`, deploys, promoción, crons | Self-hosted de la cuenta (`<org>-ci`) |
+| Cualquier job de un repo público | GitHub-hosted (un self-hosted nunca ejecuta código de un repo público) |
+
+El código que trae Renovate no se ha revisado: no corre en las máquinas propias hasta que está en
+`stg`, tras la espera de `minimumReleaseAge`. Cada job de un repo privado usa:
+
+```yaml
+runs-on: ${{ startsWith(github.head_ref || github.ref_name, 'renovate/') && 'ubuntu-latest' || '<org>-ci' }}
+```
+
+`github.head_ref` es la rama del PR; en push y `workflow_dispatch` vale vacío y se usa `github.ref_name`.
+Si se acaban los minutos de GitHub, el CI de Renovate no arranca y sus PRs se quedan sin fusionar: falla
+cerrado, y el resto del CI sigue en los runners propios.
 
 ## CI en runners self-hosted
 
@@ -90,7 +123,7 @@ corren a la vez. Por eso un job nunca ocupa un puerto fijo del host:
 
 ## Runtime y gestor de paquetes
 
-- Node 26 LTS: `.nvmrc` = `26`, `engines.node` = `>=26`, `node-version-file: .nvmrc` en CI, `FROM node:26-*` en Docker. El salto de mayor lo abre Renovate como PR manual; `engines.node` se sube a mano en ese mismo PR.
+- Node 26 LTS: `.nvmrc` = `26`, `engines.node` = `>=26`, `node-version-file: .nvmrc` en CI, `FROM node:26-*` en Docker. El salto de mayor se aprueba en el Dependency Dashboard y llega como PR manual; `engines.node` se sube a mano en ese mismo PR.
 - pnpm es el único gestor: `packageManager: pnpm@<última>`. Nada de npm, npx, yarn ni bun. La config de pnpm va en `pnpm-workspace.yaml`.
 - `minimumReleaseAge`: 24 h en pnpm y 3 días en Renovate. No se salta nunca.
 
