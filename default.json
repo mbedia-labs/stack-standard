@@ -31,6 +31,11 @@
   },
   "packageRules": [
     {
+      "description": "npm releases wait 7 days (overrides the 3 days of security:minimumReleaseAgeNpm), same as pnpm's minimumReleaseAge. Vulnerability alerts skip it (vulnerabilityAlerts)",
+      "matchDatasources": ["npm"],
+      "minimumReleaseAge": "7 days"
+    },
+    {
       "description": "All non-major npm updates (including digest pins) in one PR, automerged into stg once CI passes",
       "matchManagers": ["npm"],
       "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest", "digest"],

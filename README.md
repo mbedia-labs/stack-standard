@@ -160,7 +160,15 @@ corren a la vez. Por eso un job nunca ocupa un puerto fijo del host:
 
 - Node 26 LTS: `.nvmrc` = `26`, `engines.node` = `>=26`, `node-version-file: .nvmrc` en CI, `FROM node:26-*` en Docker. El salto de mayor se aprueba en el Dependency Dashboard y llega como PR manual; `engines.node` se sube a mano en ese mismo PR.
 - pnpm es el único gestor: `packageManager: pnpm@<última>`. Nada de npm, npx, yarn ni bun. La config de pnpm va en `pnpm-workspace.yaml`.
-- `minimumReleaseAge`: 24 h en pnpm y 3 días en Renovate. No se salta nunca.
+- `minimumReleaseAge`: 7 días en pnpm y en Renovate. No se salta nunca. Es lo que exige la regla de
+  Semgrep `p/default`: los paquetes comprometidos se suelen detectar en días.
+- `pnpm-workspace.yaml` lleva siempre:
+
+  ```yaml
+  minimumReleaseAge: 10080 # 7 días, en minutos
+  blockExoticSubdeps: true
+  trustPolicy: no-downgrade
+  ```
 
 ## Imágenes Docker
 

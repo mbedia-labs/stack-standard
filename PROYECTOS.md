@@ -13,6 +13,10 @@ fuente de verdad: los repos y los `CLAUDE.md` lo referencian, no lo copian.
 | Proyecto existente | Adopción por fases, ver [Proyectos existentes](#proyectos-existentes). |
 
 Empezar con la estructura completa es deliberado: añadirla a mitad de un proyecto cuesta mucho más.
+Un proyecto nuevo se crea desde la plantilla `mbedia-labs/project-template`, que implementa este
+documento con un ejemplo mínimo y el CI montado. Las configs comunes (lefthook, commitlint, gitleaks,
+dependency-cruiser, Sentry, pino, cobertura) se copian de ahí; un cambio en ellas se hace primero en la
+plantilla.
 
 ## Estructura del repo
 
@@ -46,7 +50,9 @@ El código se agrupa por contexto de negocio (`src/<contexto>/`). Cada contexto 
 | `infrastructure/` | **Adaptadores** que implementan los puertos: repositorios del ORM, clientes HTTP, colas, almacenamiento | `application`, `domain`, `shared` y librerías externas |
 | `interface/` | Controladores HTTP, DTO, manejadores de tareas y de colas | `application`, `domain` y `shared`. Nunca `infrastructure`. |
 
-Más `src/shared/` (utilidades puras) y `src/platform/` (arranque, configuración, logger, Sentry).
+Más `src/shared/` (utilidades puras y los puertos comunes a todos los contextos en
+`src/shared/ports/`: reloj, generador de ids, notificación de errores) y `src/platform/` (arranque,
+configuración, logger, Sentry, filtro HTTP global y los adaptadores de los puertos comunes).
 
 Reglas:
 
@@ -58,7 +64,8 @@ Reglas:
   trabajo para las transacciones), mensajería, almacenamiento, colas, cobros, modelos de IA,
   notificación de errores, reloj y generación de identificadores.
 - Errores de dominio tipados (`Result` o clases de error propias), no `throw new Error()` genéricos.
-  Solo `interface/` los traduce a códigos HTTP.
+  El `interface/` de cada contexto traduce los suyos a códigos HTTP. Lo no controlado lo recoge un
+  filtro global en `platform/`, que responde 500 y avisa por el puerto de notificación de errores.
 - Ficheros de más de 500 líneas se parten.
 - Fuera de alcance hasta que haya una necesidad concreta: bus de eventos, CQRS, event sourcing.
 
@@ -80,7 +87,9 @@ src/
 - Una feature no importa de otra; lo común sube a `shared/`.
 - Todo acceso a la API pasa por el cliente generado (`packages/api-client`) configurado en un único
   punto de `shared/`. Nada de `fetch` directo.
-- La misma configuración de `dependency-cruiser` comprueba estas reglas en CI.
+- La misma configuración de `dependency-cruiser` comprueba en CI las importaciones (feature a feature,
+  cliente generado fuera de `shared/`). El `fetch` directo lo prohíbe ESLint (`no-restricted-globals`),
+  porque no es una importación.
 
 ## Contrato de la API y validación
 
@@ -97,6 +106,8 @@ src/
   añade lo nuevo y el código usa ambos; en un despliegue posterior se retira lo viejo.
 - Multi-tenant: aislamiento con Row Level Security (`FORCE`) desde el primer commit, con un único
   punto de entrada que fija el inquilino y que falla cerrado. Un test impide el acceso que se lo salte.
+- `FORCE` no protege a un rol superusuario ni con `BYPASSRLS`: la app se conecta con un rol sin esos
+  atributos, y `/ready` lo comprueba y falla si no es así.
 - Antes del primer cliente de pago: probar una restauración completa del backup y dejar el
   procedimiento en `docs/runbooks/`.
 
@@ -129,8 +140,10 @@ spikes. En repos con GSD se activa `workflow.tdd_mode`.
 - Backend: filtro global que envía solo errores no controlados y 5xx (los 4xx esperados no), más los
   fallos de tareas y colas. El dominio no importa Sentry: va detrás del puerto de notificación de errores.
 - Frontend: SDK de navegador.
-- Datos personales: `sendDefaultPii: false` y un `beforeSend` que elimina datos personales y texto
-  introducido por el usuario. Sin adjuntos.
+- Datos personales: `dataCollection` restrictivo (SDK ≥ 11; sustituye a `sendDefaultPii`, y sus
+  valores por defecto sí recogen usuario, cookies, cabeceras y cuerpos) y un `beforeSend` que elimina
+  datos personales y texto introducido por el usuario. Sin adjuntos. La config es común y vive en la
+  plantilla.
 - Etiquetas: `environment`, `release` (el tag `vX.Y.Z`; si no hay, el SHA) e inquilino si es multi-tenant.
 - Cuota: replays apagados y muestreo de trazas bajo al empezar.
 - DSN y token de source maps en Doppler. Sentry figura como encargado de tratamiento en los textos legales.
