@@ -196,8 +196,9 @@ Cada proyecto declara su idioma principal en su `AGENTS.md`.
 ## Documentación
 
 - `AGENTS.md` es la fuente de las instrucciones para agentes y `CLAUDE.md` solo contiene `@AGENTS.md`.
-  En repos con GSD, el generador escribe los dos y no se edita dentro de sus marcadores. Los dos se
-  versionan.
+  En repos con GSD, `claude_md_path: ./AGENTS.md` en `.planning/config.json` hace que el generador
+  escriba en `AGENTS.md`; se conserva lo que queda fuera de sus marcadores y no se edita dentro. Sin
+  `.claude/CLAUDE.md`, para que no se carguen dos copias. Los dos ficheros se versionan.
 - `AGENTS.md` recoge: stack, comandos, idioma principal y las excepciones a este estándar.
 - ADR en `docs/adr/NNNN-titulo.md` (formato MADR: contexto, decisión, consecuencias) para cada
   decisión de arquitectura y para cada excepción a este estándar.
