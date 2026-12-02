@@ -1,0 +1,218 @@
+# Estándar de proyecto
+
+Cómo se construye un proyecto: arquitectura, tests, observabilidad, calidad, seguridad, versionado y
+documentación. Complementa al [README](README.md) (ramas, Renovate, Node, pnpm, CI). Es la única
+fuente de verdad: los repos y los `CLAUDE.md` lo referencian, no lo copian.
+
+## Alcance
+
+| Tipo de repo | Qué aplica |
+|---|---|
+| Proyecto nuevo con backend (API, Worker con lógica, servicio en Cloud Run) | Todo el documento desde el primer commit. |
+| Web sin backend propio (estática, landing) | Todo menos [Backend](#backend-arquitectura-hexagonal), [Datos](#datos) y los umbrales de cobertura por capa. Sentry solo si hay JS de aplicación. |
+| Proyecto existente | Adopción por fases, ver [Proyectos existentes](#proyectos-existentes). |
+
+Empezar con la estructura completa es deliberado: añadirla a mitad de un proyecto cuesta mucho más.
+
+## Estructura del repo
+
+Monorepo con pnpm workspaces y Turborepo:
+
+```
+apps/
+  api/          # backend
+  web/          # frontend (y otras apps: admin…)
+packages/
+  contracts/    # esquemas Zod y tipos compartidos de la API; de aquí sale el OpenAPI
+  api-client/   # cliente generado desde el OpenAPI
+  db/           # esquema, migraciones y acceso a la base de datos
+  shared/       # utilidades puras sin dependencias de framework
+docs/
+  adr/          # decisiones de arquitectura
+  runbooks/     # procedimientos de operación
+```
+
+- Las tareas (`build`, `test`, `lint`, `typecheck`) se lanzan con `turbo run`, que cachea por paquete.
+- TypeScript `strict` en todos los paquetes. ESLint + Prettier.
+
+## Backend: arquitectura hexagonal
+
+El código se agrupa por contexto de negocio (`src/<contexto>/`). Cada contexto tiene cuatro capas:
+
+| Capa | Contiene | Puede importar |
+|---|---|---|
+| `domain/` | Entidades, objetos de valor y reglas de negocio puras | `domain` y `shared`. Nada de framework, ORM, `fetch`, variables de entorno ni reloj. |
+| `application/` | Casos de uso y **puertos** (interfaces de lo que el caso de uso necesita de fuera) | `domain` y `shared` |
+| `infrastructure/` | **Adaptadores** que implementan los puertos: repositorios del ORM, clientes HTTP, colas, almacenamiento | `application`, `domain`, `shared` y librerías externas |
+| `interface/` | Controladores HTTP, DTO, manejadores de tareas y de colas | `application`, `domain` y `shared`. Nunca `infrastructure`. |
+
+Más `src/shared/` (utilidades puras) y `src/platform/` (arranque, configuración, logger, Sentry).
+
+Reglas:
+
+- Un contexto usa a otro solo a través de sus casos de uso o puertos publicados, nunca de sus tablas
+  ni de su `infrastructure`.
+- El fichero del módulo (p. ej. `<contexto>.module.ts` en NestJS) es el único que conoce a la vez el
+  puerto y su adaptador.
+- Todo lo externo va detrás de un puerto: base de datos (un repositorio por agregado y una unidad de
+  trabajo para las transacciones), mensajería, almacenamiento, colas, cobros, modelos de IA,
+  notificación de errores, reloj y generación de identificadores.
+- Errores de dominio tipados (`Result` o clases de error propias), no `throw new Error()` genéricos.
+  Solo `interface/` los traduce a códigos HTTP.
+- Ficheros de más de 500 líneas se parten.
+- Fuera de alcance hasta que haya una necesidad concreta: bus de eventos, CQRS, event sourcing.
+
+**Verificación:** `dependency-cruiser` comprueba en CI las reglas de importación de la tabla. Una
+importación que las rompa falla el CI.
+
+## Frontend: organización por features
+
+El frontend no lleva puertos y adaptadores: su lógica es sobre todo de presentación. Lo que cuesta
+cambiar después es el acceso a la API, y eso es lo que se fija.
+
+```
+src/
+  app/                 # rutas (Next.js); solo composición
+  features/<feature>/  # componentes, hooks, estado y llamadas a la API de esa feature
+  shared/              # UI genérica, utilidades, cliente de la API configurado
+```
+
+- Una feature no importa de otra; lo común sube a `shared/`.
+- Todo acceso a la API pasa por el cliente generado (`packages/api-client`) configurado en un único
+  punto de `shared/`. Nada de `fetch` directo.
+- La misma configuración de `dependency-cruiser` comprueba estas reglas en CI.
+
+## Contrato de la API y validación
+
+- **Zod en todos los límites:** cuerpo, parámetros y respuesta HTTP; variables de entorno al arrancar
+  (falla si falta alguna); mensajes de colas; respuestas de servicios externos y de modelos de IA.
+- Los esquemas de la API viven en `packages/contracts`. El OpenAPI se genera desde ellos y el cliente
+  desde el OpenAPI: un solo esquema valida, tipa y documenta.
+- El OpenAPI generado se commitea y el CI falla si no está al día.
+
+## Datos
+
+- Migraciones versionadas en el repo, nunca cambios manuales en la base de datos.
+- Con datos en producción, cambios de esquema en dos despliegues (*expand/contract*): primero se
+  añade lo nuevo y el código usa ambos; en un despliegue posterior se retira lo viejo.
+- Multi-tenant: aislamiento con Row Level Security (`FORCE`) desde el primer commit, con un único
+  punto de entrada que fija el inquilino y que falla cerrado. Un test impide el acceso que se lo salte.
+- Antes del primer cliente de pago: probar una restauración completa del backup y dejar el
+  procedimiento en `docs/runbooks/`.
+
+## Tests
+
+**TDD** en `domain`, `application`, parsers, cálculos con dinero, permisos y aislamiento entre
+inquilinos: primero el test que falla, luego el código. No se exige en maquetación, configuración ni
+spikes. En repos con GSD se activa `workflow.tdd_mode`.
+
+| Nivel | Qué | Herramienta |
+|---|---|---|
+| Unitario | `domain` y `application`, con dobles en memoria de los puertos | Vitest |
+| Integración | Adaptadores contra servicios reales (base de datos, colas) en contenedor. El aislamiento entre inquilinos siempre contra base de datos real. | Vitest + Testcontainers |
+| Componente | Componentes y hooks del frontend, con la API simulada | Vitest + Testing Library + MSW |
+| Extremo a extremo | Flujos críticos en el navegador, con comprobación de accesibilidad | Playwright + `@axe-core/playwright` |
+
+**Cobertura** con `@vitest/coverage-v8`, medida por ramas:
+
+- Proyectos nuevos: umbral del 90% de ramas en `**/domain/**` y `**/application/**`, comprobado en CI.
+  El resto sin umbral. El código generado se excluye.
+- Proyectos existentes: trinquete con `coverage.thresholds.autoUpdate`. El umbral parte de la cobertura
+  actual, sube cuando mejora y nunca baja. Cada contexto que pasa a hexagonal hereda el 90%.
+- Opcional: mutation testing semanal con Stryker sobre `domain`.
+
+## Observabilidad
+
+**Sentry** para errores, en backend y frontend, dentro del plan gratuito:
+
+- Un proyecto de Sentry por app (api, web, admin…), región UE.
+- Backend: filtro global que envía solo errores no controlados y 5xx (los 4xx esperados no), más los
+  fallos de tareas y colas. El dominio no importa Sentry: va detrás del puerto de notificación de errores.
+- Frontend: SDK de navegador.
+- Datos personales: `sendDefaultPii: false` y un `beforeSend` que elimina datos personales y texto
+  introducido por el usuario. Sin adjuntos.
+- Etiquetas: `environment`, `release` (el tag `vX.Y.Z`; si no hay, el SHA) e inquilino si es multi-tenant.
+- Cuota: replays apagados y muestreo de trazas bajo al empezar.
+- DSN y token de source maps en Doppler. Sentry figura como encargado de tratamiento en los textos legales.
+
+**Logs:** pino en JSON, con un `requestId` que se genera en la entrada, se propaga a todo el log de la
+petición y se envía como etiqueta a Sentry. Nada de `console.log` ni del logger de texto del framework.
+
+**Trazas:** el SDK de Sentry ya funciona sobre OpenTelemetry. Una instrumentación OpenTelemetry propia,
+con su backend, solo cuando haya varios servicios que se llamen entre sí o se agote la cuota de Sentry.
+
+**Operación:** endpoints `/health` (el proceso vive) y `/ready` (sus dependencias responden); alta en
+el monitor de uptime y en la analítica web.
+
+## Internacionalización
+
+i18n desde el primer commit, con textos en ficheros de mensajes (`next-intl` en Next.js). Nunca textos
+fijos en los componentes.
+
+| Proyecto | Principal | Secundarios |
+|---|---|---|
+| Por defecto | `es` | `en` |
+| Proyectos de agencia para clientes en Cataluña | `ca` | `es`, `en` |
+
+Cada proyecto declara su idioma principal en su `AGENTS.md`.
+
+## Calidad en local y en CI
+
+- lefthook con lint-staged en `pre-commit` (formato y lint de lo que cambia) y commitlint en
+  `commit-msg`.
+- commitlint también en CI sobre los commits del PR: los hooks locales se pueden saltar.
+- Commits convencionales (`feat:`, `fix:`, `docs:`…). De ellos salen la versión y el changelog.
+
+## Seguridad
+
+- Secretos en Doppler, nunca en el repo. gitleaks en `pre-commit` y en CI.
+- Semgrep en CI para análisis estático. CodeQL no: en repos privados exige GitHub Advanced Security.
+- SBOM con Syft en cada release.
+- Dependencias con Renovate según el [README](README.md).
+
+## Versionado y changelog
+
+- Tag `vX.Y.Z` y GitHub Release en cada promoción a producción, con `release: true` en la promoción
+  (ver [README](README.md#versionado)). `feat` sube la menor; el resto, el parche; un cambio
+  incompatible (`!` o `BREAKING CHANGE`), la mayor (la menor mientras la versión sea `0.x`).
+- Los GitHub Releases son la fuente de verdad. `CHANGELOG.md` es un espejo que se regenera solo; no se
+  edita a mano.
+- El changelog es técnico. Las novedades para clientes se escriben aparte, a mano.
+- La versión llega al despliegue (`pass_version: true`) y de ahí a Sentry como `release`.
+
+## Documentación
+
+- `AGENTS.md` es la fuente de las instrucciones para agentes y `CLAUDE.md` solo contiene `@AGENTS.md`.
+  En repos con GSD, el generador escribe los dos y no se edita dentro de sus marcadores. Los dos se
+  versionan.
+- `AGENTS.md` recoge: stack, comandos, idioma principal y las excepciones a este estándar.
+- ADR en `docs/adr/NNNN-titulo.md` (formato MADR: contexto, decisión, consecuencias) para cada
+  decisión de arquitectura y para cada excepción a este estándar.
+- Runbooks en `docs/runbooks/`: restaurar backup, rotar secretos, revertir un despliegue.
+
+## Feature flags
+
+El código se despliega apagado y se activa sin desplegar. Al empezar basta con flags en la
+configuración (Doppler) o en una tabla; un servicio de flags solo cuando haga falta segmentar usuarios.
+
+## Webs públicas
+
+- Accesibilidad: axe en los tests de Playwright, sin violaciones de nivel serio o crítico.
+- Rendimiento: Lighthouse CI con presupuestos (LCP, CLS, peso de JS) en las páginas principales.
+
+## Proyectos existentes
+
+Se adaptan por fases, sin reescrituras completas. Cada fase en su rama y con CI:
+
+1. **Barato, primero:** versionado y changelog, lefthook + commitlint en CI, gitleaks, Semgrep,
+   Sentry, `AGENTS.md`, ADR de las decisiones ya tomadas, `/health` y `/ready`.
+2. **Incremental, por módulo:** pino con `requestId`, Zod en los límites (sustituyendo a
+   class-validator), OpenAPI y cliente generado, axe, trinquete de cobertura, i18n.
+3. **Patrón strangler:** hexagonal y frontend por features. El código nuevo nace con la estructura
+   del estándar. Cada contexto existente se migra cuando se toca: primero sus puertos externos, después
+   sus repositorios, después las transacciones. `dependency-cruiser` se activa por contexto migrado.
+
+TDD se aplica al código nuevo y a cada bug corregido (primero el test que lo reproduce).
+
+Lo que un repo no cumpla todavía se anota como excepción en su `AGENTS.md`, con el ADR o la fase que
+lo resolverá.
