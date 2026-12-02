@@ -151,8 +151,12 @@ corren a la vez. Por eso un job nunca ocupa un puerto fijo del host:
 - Los smoke tests que arrancan una imagen con `--network host` y la sondean en un puerto fijo van en
   `ubuntu-latest`: en un runner self-hosted chocarían con los servicios del host.
 - Servidores de test (Playwright `webServer`, `next start`, APIs): puerto libre elegido en el propio job
-  (por ejemplo `PORT=$(node -e "const s=require('net').createServer().listen(0,()=>{console.log(s.address().port);s.close()})")`),
-  pasado por variable de entorno al config.
+  (por ejemplo `PORT=$(node -e "const n=require('net');(function t(){const p=20000+Math.floor(Math.random()*12000);const s=n.createServer().once('error',t).listen(p,'127.0.0.1',()=>{console.log(p);s.close()})})()")`),
+  pasado por variable de entorno al config. El puerto se elige entre 20000 y 31999, fuera del rango
+  efímero de Linux (32768–60999): `listen(0)` da uno de ese rango, y las conexiones salientes de otros
+  jobs del mismo host pueden ocuparlo antes de que arranque el servidor (`EADDRINUSE`). Si el propio
+  test arranca el servidor en su proceso (`app.listen(0, '127.0.0.1')` y lee el puerto asignado), no
+  hace falta nada de esto: el puerto queda ocupado desde el primer momento.
 - Los servicios permanentes del host no publican los puertos habituales de desarrollo (3000, 3001, 4173,
   5173, 5432, 6379, 8080, 9000).
 
