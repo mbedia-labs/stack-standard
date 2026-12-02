@@ -1,9 +1,11 @@
 name: Promote stg → main (reusable)
 
 # Weekly release: main is fast-forwarded to the newest stg commit whose push-triggered runs on stg
-# are all green (PR CI and the staging deploy). Same commit, so CI is not rerun. Then each of the
-# caller's production deploy workflows is dispatched, unless its own on.push.paths / paths-ignore
-# filter excludes every file changed since the previous main (same rule a normal push applies).
+# are all green (PR CI and the staging deploy). Same commit, so CI is not rerun. With release: true
+# the promoted commit gets the next semver tag and a GitHub Release (git-cliff over conventional
+# commits), and CHANGELOG.md is regenerated on stg. Then each of the caller's production deploy
+# workflows is dispatched, unless its own on.push.paths / paths-ignore filter excludes every file
+# changed since the previous main (same rule a normal push applies).
 # Runs with the CALLER's token and repository.
 # Caller: see README.md ("Uso en un repo"). Pin this workflow by SHA, never @main.
 on:
@@ -21,10 +23,22 @@ on:
         description: Also pass sha=<promoted commit> to every deploy workflow
         type: boolean
         default: false
+      release:
+        description: Tag the promoted commit vX.Y.Z, publish a GitHub Release and regenerate CHANGELOG.md on stg
+        type: boolean
+        default: false
+      pass_version:
+        description: Also pass version=vX.Y.Z to every deploy workflow (needs release true)
+        type: boolean
+        default: false
       runner:
         description: runs-on label (callers pass vars.CI_RUNNER || 'ubuntu-latest')
         type: string
         default: ubuntu-latest
+    secrets:
+      stg_token:
+        description: Token allowed to push to stg when it is protected (GitHub App or fine-grained PAT). Default github.token
+        required: false
 
 permissions: {}
 
@@ -36,15 +50,14 @@ jobs:
       checks: read
       actions: write
     steps:
-      - name: Fast-forward main to stg and deploy production
+      - name: Fast-forward main to stg
+        id: promote
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          DEPLOY_WORKFLOW: ${{ inputs.deploy_workflow }}
-          DEPLOY_FIELDS: ${{ inputs.deploy_fields }}
-          PASS_SHA: ${{ inputs.pass_sha }}
         run: |
           set -euo pipefail
+          echo "promoted=false" >> "$GITHUB_OUTPUT"
           read -r status ahead behind < <(gh api "repos/${GH_REPO}/compare/main...stg" --jq '"\(.status) \(.ahead_by) \(.behind_by)"')
           if [[ "${ahead}" == "0" ]]; then
             echo "stg is not ahead of main; nothing to promote"
@@ -58,9 +71,13 @@ jobs:
           # Promote the newest stg commit whose push-triggered workflow runs on stg are all finished
           # and green (skipped/neutral allowed). Commits without runs (docs-only skipped by paths
           # filters, or feature commits that arrived through a merge) are stepped over; a failing or
-          # pending commit stops the search so it is never bypassed.
+          # pending commit stops the search so it is never bypassed. The CHANGELOG.md commits a
+          # release pushes to stg are skipped too: alone they are nothing to promote.
           sha=""
-          while read -r c; do
+          pending=0
+          while read -r c subject; do
+            [[ "${subject}" == "docs(changelog): "* ]] && continue
+            pending=$((pending + 1))
             checks=$(gh api "repos/${GH_REPO}/actions/runs?head_sha=${c}&branch=stg&event=push&per_page=100" --jq '[.workflow_runs[] | {name, status, conclusion}]')
             [[ "$(jq length <<<"${checks}")" == "0" ]] && continue
             bad=$(jq -r '[.[] | select(.status != "completed" or (.conclusion | IN("success","skipped","neutral") | not)) | "\(.name)=\(.conclusion // .status)"] | join(", ")' <<<"${checks}")
@@ -70,8 +87,12 @@ jobs:
             fi
             sha="${c}"
             break
-          done < <(gh api "repos/${GH_REPO}/compare/main...stg" --jq '.commits | reverse | .[].sha')
+          done < <(gh api "repos/${GH_REPO}/compare/main...stg" --jq '.commits | reverse | .[] | "\(.sha) \(.commit.message | split("\n")[0])"')
           if [[ -z "${sha}" ]]; then
+            if [[ "${pending}" == "0" ]]; then
+              echo "stg only adds CHANGELOG.md commits; nothing to promote"
+              exit 0
+            fi
             echo "::error title=stg not green::no commit in main...stg has push runs on stg"
             exit 1
           fi
@@ -81,18 +102,120 @@ jobs:
           # Fast-forward only (force=false): refuses if main is not an ancestor of sha.
           gh api -X PATCH "repos/${GH_REPO}/git/refs/heads/main" -f sha="${sha}" -F force=false --silent
           echo "main fast-forwarded to ${sha:0:7} (stg is ${ahead} commit(s) ahead)"
+          {
+            echo "promoted=true"
+            echo "sha=${sha}"
+            echo "old_main=${old_main}"
+          } >> "$GITHUB_OUTPUT"
 
+      - name: Check out the promoted commit
+        if: inputs.release && steps.promote.outputs.promoted == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.promote.outputs.sha }}
+          fetch-depth: 0
+
+      - name: Install git-cliff
+        if: inputs.release && steps.promote.outputs.promoted == 'true'
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: git-cliff@2.14.2
+
+      - name: Tag and publish the release
+        id: release
+        if: inputs.release && steps.promote.outputs.promoted == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ steps.promote.outputs.sha }}
+        run: |
+          set -euo pipefail
+          # A repo's own cliff.toml wins; otherwise the standard one. feat bumps the minor, anything
+          # else the patch; a breaking change bumps the major (the minor while on 0.x).
+          config=cliff.toml
+          if [[ ! -f "${config}" ]]; then
+            config="${RUNNER_TEMP}/cliff.toml"
+            cat > "${config}" <<'EOF'
+          [changelog]
+          header = "# Changelog\n\nGenerado desde los commits convencionales. La fuente de verdad son los GitHub Releases.\n"
+          body = """
+          ## {% if version %}{{ version }} - {{ timestamp | date(format="%Y-%m-%d") }}{% else %}Sin publicar{% endif %}
+          {% for group, commits in commits | group_by(attribute="group") %}
+          ### {{ group | striptags | trim }}
+
+          {% for commit in commits -%}
+          - {% if commit.breaking %}**[incompatible]** {% endif %}{% if commit.scope and commit.scope != "deps" %}**{{ commit.scope }}:** {% endif %}{{ commit.message | upper_first }}
+          {% endfor %}
+          {%- endfor %}
+          """
+          trim = false
+
+          [git]
+          conventional_commits = true
+          filter_unconventional = true
+          tag_pattern = "v[0-9].*"
+          commit_parsers = [
+            { message = "^docs\\(changelog\\)", skip = true },
+            { message = "^feat", group = "<!-- 0 -->Novedades" },
+            { message = "^fix", group = "<!-- 1 -->Correcciones" },
+            { message = "^perf", group = "<!-- 2 -->Rendimiento" },
+            { message = "^refactor", group = "<!-- 3 -->Refactorización" },
+            { message = "^docs", group = "<!-- 4 -->Documentación" },
+            { message = "^(chore|build|fix)\\(deps", group = "<!-- 5 -->Dependencias" },
+            { message = ".*", group = "<!-- 6 -->Otros" },
+          ]
+
+          [bump]
+          features_always_bump_minor = true
+          breaking_always_bump_major = false
+          initial_tag = "v0.1.0"
+          EOF
+          fi
+
+          version=$(git cliff --config "${config}" --bumped-version)
+          version="v${version#v}"
+          git cliff --config "${config}" --unreleased --tag "${version}" --strip all > "${RUNNER_TEMP}/notes.md"
+          git cliff --config "${config}" --tag "${version}" --output "${RUNNER_TEMP}/CHANGELOG.md"
+
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            tag -a "${version}" -m "${version}" "${SHA}"
+          git push origin "refs/tags/${version}"
+          gh release create "${version}" --verify-tag --title "${version}" --notes-file "${RUNNER_TEMP}/notes.md"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "released ${version} at ${SHA:0:7}"
+
+      - name: Dispatch production deploys
+        if: steps.promote.outputs.promoted == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEPLOY_WORKFLOW: ${{ inputs.deploy_workflow }}
+          DEPLOY_FIELDS: ${{ inputs.deploy_fields }}
+          PASS_SHA: ${{ inputs.pass_sha }}
+          PASS_VERSION: ${{ inputs.pass_version }}
+          SHA: ${{ steps.promote.outputs.sha }}
+          OLD_MAIN: ${{ steps.promote.outputs.old_main }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
           # A ref update made with GITHUB_TOKEN does not trigger the push deploys, so dispatch them,
-          # applying each workflow's own push paths filter to the files changed in old_main...sha.
+          # applying each workflow's own push paths filter to the files changed in OLD_MAIN...SHA.
           # The compare API lists at most 300 files: at that size every deploy runs.
-          changed=$(gh api "repos/${GH_REPO}/compare/${old_main}...${sha}" --jq '[.files[].filename]')
+          changed=$(gh api "repos/${GH_REPO}/compare/${OLD_MAIN}...${SHA}" --jq '[.files[].filename]')
           args=()
           for kv in ${DEPLOY_FIELDS}; do args+=(-f "${kv}"); done
-          [[ "${PASS_SHA}" == "true" ]] && args+=(-f "sha=${sha}")
+          [[ "${PASS_SHA}" == "true" ]] && args+=(-f "sha=${SHA}")
+          if [[ "${PASS_VERSION}" == "true" ]]; then
+            if [[ -z "${VERSION}" ]]; then
+              echo "::error title=pass_version without release::pass_version needs release: true"
+              exit 1
+            fi
+            args+=(-f "version=${VERSION}")
+          fi
           for wf in ${DEPLOY_WORKFLOW}; do
             filter='{"paths":null,"ignore":null}'
             if command -v yq >/dev/null; then
-              filter=$(gh api "repos/${GH_REPO}/contents/.github/workflows/${wf}?ref=${sha}" --jq .content \
+              filter=$(gh api "repos/${GH_REPO}/contents/.github/workflows/${wf}?ref=${SHA}" --jq .content \
                 | base64 -d | yq -o=json '{"paths": (.on.push.paths // null), "ignore": (.on.push."paths-ignore" // null)}')
             else
               echo "::notice::yq not on this runner: ${wf} dispatched without checking its paths filter"
@@ -118,3 +241,22 @@ jobs:
               echo "skipped ${wf}: no promoted file matches its push paths filter"
             fi
           done
+
+      - name: Regenerate CHANGELOG.md on stg
+        if: steps.release.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ secrets.stg_token || github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          # CHANGELOG.md mirrors the Releases. It goes to stg (main only moves by fast-forward) and
+          # reaches main with the next promotion. Not fatal: the tag and the Release already exist.
+          cur=$(gh api "repos/${GH_REPO}/contents/CHANGELOG.md?ref=stg" --jq .sha 2>/dev/null) || cur=""
+          args=(-f "message=docs(changelog): ${VERSION}" -f branch=stg -f "content=$(base64 -w0 < "${RUNNER_TEMP}/CHANGELOG.md")")
+          [[ -n "${cur}" ]] && args+=(-f "sha=${cur}")
+          if gh api -X PUT "repos/${GH_REPO}/contents/CHANGELOG.md" "${args[@]}" --silent; then
+            echo "CHANGELOG.md updated on stg"
+          else
+            echo "::warning title=CHANGELOG.md not updated::push to stg refused (protected?). Pass a stg_token allowed to push, see README."
+          fi

@@ -3,6 +3,9 @@
 Estándar común para todos mis repos (en cualquier organización): ramas, ciclo de despliegue,
 Renovate, Node y pnpm. Este repo es la única fuente de verdad; los repos solo lo referencian.
 
+Cómo se construye cada proyecto (arquitectura, tests, observabilidad, calidad, seguridad, versionado y
+documentación): [PROYECTOS.md](PROYECTOS.md).
+
 ## Ramas
 
 - `main` = producción. `stg` = integración y staging.
@@ -78,6 +81,10 @@ jobs:
       runner: <org>-ci                            # runner self-hosted de la cuenta
       # deploy_fields: "environment=production"   # inputs extra del deploy
       # pass_sha: true                            # añade sha=<commit promocionado>
+      # release: true                             # tag vX.Y.Z, GitHub Release y CHANGELOG.md (ver Versionado)
+      # pass_version: true                        # añade version=vX.Y.Z (requiere release)
+    # secrets:
+    #   stg_token: ${{ secrets.STG_TOKEN }}       # solo si stg está protegida (ver Versionado)
 ```
 
 Fijar siempre por SHA (Renovate lo actualiza con un PR), nunca `@main`. Cada workflow de deploy debe
@@ -88,6 +95,29 @@ no redesplegar lo que no ha cambiado, aplica el filtro `on.push.paths` (o `paths
 workflow a los ficheros cambiados desde el `main` anterior, con las mismas reglas de glob que GitHub. Un
 deploy sin filtro se lanza siempre. Por eso hay que listar en `deploy_workflow` todos los deploys de
 producción, también los que solo cambian de vez en cuando (por ejemplo una imagen de terceros).
+
+## Versionado
+
+Con `release: true`, tras el fast-forward de `main` la promoción:
+
+1. Calcula la versión con git-cliff sobre los commits convencionales desde el último tag: `feat` sube
+   la menor, el resto el parche, y un cambio incompatible (`!` o `BREAKING CHANGE`) la mayor, o la
+   menor mientras la versión sea `0.x`. Sin tags previos, `v0.1.0`.
+2. Crea un tag anotado `vX.Y.Z` sobre el commit promocionado y un GitHub Release con sus notas.
+3. Despacha los deploys (con `version=vX.Y.Z` si `pass_version: true`).
+4. Regenera `CHANGELOG.md` y lo sube a `stg` con el commit `docs(changelog): vX.Y.Z`. Llega a `main`
+   con la promoción siguiente.
+
+Los GitHub Releases son la fuente de verdad; `CHANGELOG.md` es su espejo y no se edita a mano. Si el
+repo tiene su propio `cliff.toml`, se usa ese; si no, el del workflow.
+
+El commit del changelog no tiene ejecuciones en `stg` (lo sube `GITHUB_TOKEN`). La promoción lo salta:
+si `stg` solo añade commits del changelog, no hay nada que promocionar y termina sin error.
+
+Si `stg` está protegida, `GITHUB_TOKEN` no puede subir el changelog: el release se publica igual y el
+job deja un aviso. Para que se suba, se pasa `stg_token`, un token de una GitHub App o un PAT
+fine-grained con permiso para saltarse la protección de `stg` (`contents: write`). Con ese token el
+commit sí dispara el CI de `stg`.
 
 ## Runners
 
