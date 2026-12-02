@@ -1,0 +1,52 @@
+name: Release
+
+# Every merge to main gets the next semver tag and a GitHub Release (git-cliff over conventional
+# commits: feat bumps the minor, anything else the patch, a breaking change the major). The config is
+# the one embedded in promote-stg-to-main.yml, so both stay one source.
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # Public repo: GitHub-hosted only, never a self-hosted runner.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: git-cliff@2.14.2
+
+      - name: Tag and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if git describe --exact-match --tags HEAD >/dev/null 2>&1; then
+            echo "HEAD is already tagged; nothing to release"
+            exit 0
+          fi
+          config="${RUNNER_TEMP}/cliff.toml"
+          awk '/cat > "\$\{config\}" <<.EOF./{f=1;next} /^          EOF$/{f=0} f' .github/workflows/promote-stg-to-main.yml \
+            | sed 's/^          //' > "${config}"
+          grep -q '^\[bump\]' "${config}" || { echo "::error::cliff config not found in promote-stg-to-main.yml"; exit 1; }
+
+          version=$(git cliff --config "${config}" --bumped-version)
+          version="v${version#v}"
+          git cliff --config "${config}" --unreleased --tag "${version}" --strip all > "${RUNNER_TEMP}/notes.md"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            tag -a "${version}" -m "${version}" HEAD
+          git push origin "refs/tags/${version}"
+          gh release create "${version}" --verify-tag --title "${version}" --notes-file "${RUNNER_TEMP}/notes.md"
+          echo "released ${version}"

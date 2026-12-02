@@ -192,6 +192,7 @@ producción.
 
 ## Cambios en este repo
 
-Cada cambio va con un tag `vX.Y.Z`. Los repos fijan el workflow por SHA y Renovate les propone el
-nuevo. El preset (`default.json`) se lee de `main`, así que cualquier cambio en él afecta a todos
+Cada merge a `main` crea solo su tag `vX.Y.Z` y su GitHub Release (`.github/workflows/release.yml`,
+con la misma config de git-cliff que la promoción: `feat` sube la menor y el resto el parche). Los
+repos fijan el workflow por SHA y Renovate les propone el nuevo. El preset (`default.json`) se lee de `main`, así que cualquier cambio en él afecta a todos
 los repos en la siguiente ejecución de Renovate.
