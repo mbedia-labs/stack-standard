@@ -16,7 +16,7 @@ on:
         type: string
         required: true
       deploy_fields:
-        description: Extra space-separated key=value inputs passed to every deploy workflow (e.g. "environment=production")
+        description: Extra space-separated key=value inputs passed to every deploy workflow (e.g. "environment=prod")
         type: string
         default: ""
       pass_sha:

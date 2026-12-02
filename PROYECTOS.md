@@ -91,6 +91,22 @@ src/
   cliente generado fuera de `shared/`). El `fetch` directo lo prohíbe ESLint (`no-restricted-globals`),
   porque no es una importación.
 
+## Entornos
+
+Tres entornos con nombre fijo en todos los proyectos: `dev`, `stg` y `prod`. Nunca `prd`, `staging`
+ni `production`.
+
+| Dónde | Nombre |
+|---|---|
+| Configs de Doppler | `dev`, `stg`, `prod` |
+| Servicios desplegados (p. ej. Cloud Run) | sufijo `-dev`, `-stg`, `-prod` |
+| GitHub Environments | `dev`, `stg`, `prod` |
+| `SENTRY_ENVIRONMENT` (y su equivalente público en la web) | `dev`, `stg`, `prod` |
+
+El nombre de la config de Doppler es la fuente del entorno: `SENTRY_ENVIRONMENT` tiene el mismo valor,
+y la app valida al arrancar que es uno de los tres. `NODE_ENV` no es un nombre de entorno: es el modo
+del framework (`development`, `production`, `test`).
+
 ## Contrato de la API y validación
 
 - **Zod en todos los límites:** cuerpo, parámetros y respuesta HTTP; variables de entorno al arrancar
@@ -144,7 +160,7 @@ spikes. En repos con GSD se activa `workflow.tdd_mode`.
   valores por defecto sí recogen usuario, cookies, cabeceras y cuerpos) y un `beforeSend` que elimina
   datos personales y texto introducido por el usuario. Sin adjuntos. La config es común y vive en la
   plantilla.
-- Etiquetas: `environment`, `release` (el tag `vX.Y.Z`; si no hay, el SHA) e inquilino si es multi-tenant.
+- Etiquetas: `environment` (`dev`, `stg` o `prod`, ver [Entornos](#entornos)), `release` (el tag `vX.Y.Z`; si no hay, el SHA) e inquilino si es multi-tenant.
 - Cuota: replays apagados y muestreo de trazas bajo al empezar.
 - DSN y token de source maps en Doppler. Sentry figura como encargado de tratamiento en los textos legales.
 
