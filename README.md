@@ -79,7 +79,7 @@ jobs:
     with:
       deploy_workflow: deploy.yml                 # varios: "deploy.yml deploy-web.yml"
       runner: <org>-ci                            # runner self-hosted de la cuenta
-      # deploy_fields: "environment=production"   # inputs extra del deploy
+      # deploy_fields: "environment=prod"         # inputs extra del deploy
       # pass_sha: true                            # añade sha=<commit promocionado>
       # release: true                             # tag vX.Y.Z, GitHub Release y CHANGELOG.md (ver Versionado)
       # pass_version: true                        # añade version=vX.Y.Z (requiere release)
