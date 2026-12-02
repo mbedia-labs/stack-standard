@@ -173,6 +173,10 @@ Cada proyecto declara su idioma principal en su `AGENTS.md`.
 
 - lefthook con lint-staged en `pre-commit` (formato y lint de lo que cambia) y commitlint en
   `commit-msg`.
+- Los hooks se instalan desde el `prepare` raíz, que no hace nada si no hay repo git (build de Docker,
+  install sin `.git`): `"prepare": "git rev-parse --git-dir >/dev/null 2>&1 || exit 0; lefthook install"`.
+  Nunca `--ignore-scripts` en los Dockerfiles: también se salta los scripts de build permitidos en
+  `allowBuilds`.
 - commitlint también en CI sobre los commits del PR: los hooks locales se pueden saltar.
 - Commits convencionales (`feat:`, `fix:`, `docs:`…). De ellos salen la versión y el changelog.
 
