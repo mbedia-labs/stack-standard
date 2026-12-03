@@ -206,7 +206,7 @@ Cada proyecto declara su idioma principal en su `AGENTS.md`.
 
 - Secretos en Doppler, nunca en el repo. gitleaks en `pre-commit` y en CI.
 - Semgrep en CI para análisis estático. CodeQL no: en repos privados exige GitHub Advanced Security.
-- SBOM con Syft en cada release.
+- SBOM con Syft en cada release, en formato CycloneDX JSON (`cyclonedx-json`, fichero `*.cdx.json`).
 - Dependencias con Renovate según el [README](README.md).
 
 ## Versionado y changelog
