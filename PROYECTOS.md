@@ -166,6 +166,9 @@ spikes. En repos con GSD se activa `workflow.tdd_mode`.
 
 **Logs:** pino en JSON, con un `requestId` que se genera en la entrada, se propaga a todo el log de la
 petición y se envía como etiqueta a Sentry. Nada de `console.log` ni del logger de texto del framework.
+Cada línea lleva `severity` (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`) junto al `level` de pino
+(`formatters.level`), para que la plataforma de logs filtre y alerte por nivel; sin él, Cloud Logging
+lo guarda todo como `DEFAULT`.
 
 **Trazas:** el SDK de Sentry ya funciona sobre OpenTelemetry. Una instrumentación OpenTelemetry propia,
 con su backend, solo cuando haya varios servicios que se llamen entre sí o se agote la cuota de Sentry.
