@@ -153,7 +153,8 @@ jobs:
           [git]
           conventional_commits = true
           filter_unconventional = true
-          tag_pattern = "v[0-9].*"
+          # Only vX.Y.Z: other tags (milestones such as v1.2) are not releases.
+          tag_pattern = '^v[0-9]+\.[0-9]+\.[0-9]+$'
           commit_parsers = [
             { message = "^docs\\(changelog\\)", skip = true },
             { message = "^feat", group = "<!-- 0 -->Novedades" },
