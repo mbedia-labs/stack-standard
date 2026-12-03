@@ -253,10 +253,14 @@ jobs:
           # CHANGELOG.md mirrors the Releases. It goes to stg (main only moves by fast-forward) and
           # reaches main with the next promotion. Not fatal: the tag and the Release already exist.
           cur=$(gh api "repos/${GH_REPO}/contents/CHANGELOG.md?ref=stg" --jq .sha 2>/dev/null) || cur=""
-          args=(-f "message=docs(changelog): ${VERSION}" -f branch=stg -f "content=$(base64 -w0 < "${RUNNER_TEMP}/CHANGELOG.md")")
-          [[ -n "${cur}" ]] && args+=(-f "sha=${cur}")
-          if gh api -X PUT "repos/${GH_REPO}/contents/CHANGELOG.md" "${args[@]}" --silent; then
+          # The body goes through a file: a large CHANGELOG in base64 exceeds the 128 KB per-argument limit.
+          base64 -w0 < "${RUNNER_TEMP}/CHANGELOG.md" > "${RUNNER_TEMP}/changelog.b64"
+          jq -n --rawfile content "${RUNNER_TEMP}/changelog.b64" --arg sha "${cur}" \
+            --arg message "docs(changelog): ${VERSION}" \
+            '{message: $message, branch: "stg", content: $content} + (if $sha == "" then {} else {sha: $sha} end)' \
+            > "${RUNNER_TEMP}/changelog-body.json"
+          if err=$(gh api -X PUT "repos/${GH_REPO}/contents/CHANGELOG.md" --input "${RUNNER_TEMP}/changelog-body.json" --silent 2>&1); then
             echo "CHANGELOG.md updated on stg"
           else
-            echo "::warning title=CHANGELOG.md not updated::push to stg refused (protected?). Pass a stg_token allowed to push, see README."
+            echo "::warning title=CHANGELOG.md not updated::${err//$'\n'/ }. If stg is protected, pass a stg_token allowed to push (see README). The tag and the Release exist; rerun or update CHANGELOG.md by hand."
           fi
