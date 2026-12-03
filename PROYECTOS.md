@@ -169,6 +169,9 @@ petición y se envía como etiqueta a Sentry. Nada de `console.log` ni del logge
 Cada línea lleva `severity` (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`) junto al `level` de pino
 (`formatters.level`), para que la plataforma de logs filtre y alerte por nivel; sin él, Cloud Logging
 lo guarda todo como `DEFAULT`.
+La petición se loguea solo como método, ruta sin query string e id: ni query strings ni cabeceras
+completas, que pueden llevar tokens o datos personales. Las líneas de dentro de la petición llevan el
+`requestId`, no el objeto de la petición.
 
 **Trazas:** el SDK de Sentry ya funciona sobre OpenTelemetry. Una instrumentación OpenTelemetry propia,
 con su backend, solo cuando haya varios servicios que se llamen entre sí o se agote la cuota de Sentry.
