@@ -232,6 +232,13 @@ Cada proyecto declara su idioma principal en su `AGENTS.md`.
   Nunca `--ignore-scripts` en los Dockerfiles: también se salta los scripts de build permitidos en
   `allowBuilds`.
 - commitlint también en CI sobre los commits del PR: los hooks locales se pueden saltar.
+- El CI ejecuta los scripts del `package.json` raíz (`pnpm lint`, `pnpm test`…), no `turbo run`
+  directamente: si no, se salta lo que el script añade (el lint de los ficheros de la raíz, los tests de
+  `scripts/`).
+- `node --test` siempre con un patrón explícito entre comillas (`node --test 'scripts/**/*.test.mjs'`),
+  nunca con un directorio. Con un directorio, Node ejecuta también cualquier fichero cuyo nombre
+  coincida con sus patrones de test (`*-test.*`, `test-*.*`), por ejemplo un script que purga datos de
+  prueba.
 - Commits convencionales (`feat:`, `fix:`, `docs:`…). De ellos salen la versión y el changelog.
 
 ## Seguridad
