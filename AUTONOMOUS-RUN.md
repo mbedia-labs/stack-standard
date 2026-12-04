@@ -250,6 +250,28 @@ con lo demás:
 - Al terminar, con el PR fusionado, se borra el worktree. Si la fase queda bloqueada, se conserva y su
   ruta va en el informe.
 
+## Trampas conocidas
+
+Comprobadas en ejecuciones reales. Cada una ya costó un ciclo o un falso verde.
+
+- **Revisión de Codex que no llega a ejecutarse.** Un rechazo del filtro de contenido de Codex (por
+  ejemplo, un prompt que repite palabras como «bomb») o un corte por límite de uso no es una
+  revisión. Se reformula el prompt o se espera al reinicio del límite, y el ciclo no cuenta.
+- **Límites de memoria.** `RLIMIT_AS` y los topes de memoria se miden en la arquitectura de
+  despliegue (x64), no en un portátil arm64: el rango de JIT que reserva V8 cuenta contra
+  `RLIMIT_AS` y cambia de una arquitectura a otra.
+- **zsh en comandos escritos a mano.** `$var` no se divide en palabras, y `$var:algo` aplica un
+  modificador de zsh en vez de concatenar (`"$B:rama"` no es `rama` precedida de `$B`). Se usa
+  `"${var}"`, arrays, o `node -e` para lógica de verdad.
+- **`gh pr create` con errores 502 de GraphQL.** La API REST funciona:
+  `gh api repos/<owner>/<repo>/pulls -f title=… -f head=… -f base=… -F body=@fichero`.
+- **Preguntas al propietario sobre el modelo de datos.** Antes, se comprueba cómo se guarda el dato
+  y qué códigos de catálogo existen. Si una respuesta llega al instante, puede ser un clic
+  accidental: se confirma antes de actuar.
+- **Campos de interfaz con estado.** Al que arregla un fallo en un campo con estado se le pide desde
+  el principio un test de secuencia (escribir, guardar, recargar, volver a editar), no solo el caso
+  que falló.
+
 ## Informe final
 
 Uno solo, al terminar o al parar:
