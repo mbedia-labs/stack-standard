@@ -173,6 +173,38 @@ La petición se loguea solo como método, ruta sin query string e id: ni query s
 completas, que pueden llevar tokens o datos personales. Las líneas de dentro de la petición llevan el
 `requestId`, no el objeto de la petición.
 
+**Errores con datos de la query:** los errores de ORM o driver llevan valores de la query (teléfonos,
+correos…): `DrizzleQueryError` en el mensaje (`params: …`) y en `params`, y el error de Postgres en su
+propio mensaje y en `detail`. Todo error sale del proceso reducido por un único helper compartido:
+
+- Un `Error` nuevo, **sin `cause`**: el mensaje principal sin los valores (la SQL se queda, solo lleva
+  marcadores), cada causa reducida a su clase (y al SQLSTATE y la restricción si es de driver), y los
+  frames del stack original. Sentry manda cada `cause` como un error enlazado con su mensaje en crudo.
+- Se reconoce el error por su clase (`instanceof`) o por su forma, nunca por `name`:
+  `DrizzleQueryError` no tiene `name` propio.
+- Lo usan el adaptador del notificador de errores, el serializador de `err` de pino y el `beforeSend`
+  de Sentry, que reduce también lo que el SDK captura por su cuenta (tareas programadas, eventos y colas
+  en `@sentry/nestjs`).
+- Un error se loguea como `{ err }`. `err.message` o `err.stack` dentro de una llamada al logger lo
+  rechaza ESLint en CI; si hace falta el texto, se usa el helper.
+- Un test de integración lanza una query real que falla con un dato personal y comprueba que no llega
+  ni al log ni a Sentry.
+- **Trazas:** con `tracesSampleRate > 0`, Sentry manda spans por un canal aparte que `beforeSend` no
+  limpia. `beforeSendSpan`, en la API y en la web, pasa cada span por el mismo saneado:
+  - el mensaje de estado de un span fallido (`sentry.status.message`, `status`) queda en su código
+    (`internal_error`);
+  - se quitan los atributos `db.*` con valores de la query;
+  - se quita el selector del elemento de los spans de LCP, INP, CLS y click, y el nombre del span hecho
+    con él, porque lleva el `aria-label` o el `title`.
+
+  Un test con un span real del SDK lo cubre.
+- **Proveedores externos:** el cuerpo de una respuesta de error puede repetir lo que envió el usuario.
+  El error de un cliente HTTP lleva el status y, del cuerpo, solo el código y el tipo de error con forma
+  de identificador, nunca el cuerpo en crudo. ESLint rechaza `res.text()` o `res.json()` dentro de un
+  `new Error(...)`.
+
+La implementación vive en la plantilla.
+
 **Trazas:** el SDK de Sentry ya funciona sobre OpenTelemetry. Una instrumentación OpenTelemetry propia,
 con su backend, solo cuando haya varios servicios que se llamen entre sí o se agote la cuota de Sentry.
 
@@ -225,10 +257,25 @@ Cada proyecto declara su idioma principal en su `AGENTS.md`.
   En repos con GSD, `claude_md_path: ./AGENTS.md` en `.planning/config.json` hace que el generador
   escriba en `AGENTS.md`; se conserva lo que queda fuera de sus marcadores y no se edita dentro. Sin
   `.claude/CLAUDE.md`, para que no se carguen dos copias. Los dos ficheros se versionan.
-- `AGENTS.md` recoge: stack, comandos, idioma principal y las excepciones a este estándar.
+- `AGENTS.md` tiene las mismas secciones, en este orden, en todos los repos (las de la plantilla):
+
+  | Sección | Qué recoge |
+  |---|---|
+  | Idioma principal | Ver [Internacionalización](#internacionalización). |
+  | Stack | Apps, paquetes y librerías principales. |
+  | Comandos | Instalar, desarrollo, puertas locales (lint, typecheck, tests, build, código generado) y migraciones. |
+  | Entornos y despliegue | Workflows de despliegue, URLs de `stg` y `prod`, cómo se comprueba que una versión está desplegada y sirve tráfico, y cómo se accede a la base de datos de `stg` en solo lectura. |
+  | Gestor de tareas | Proyecto de Kaneo del repo. Kaneo es el gestor de todos los repos. |
+  | Reglas del repo | Reglas propias del dominio y del producto: qué datos son intocables, qué no se publica, con qué cuentas o destinos se prueba. |
+  | Ejecución autónoma (GSD) | El texto de la plantilla, sin cambios. |
+  | Excepciones al estándar | Cada una con la regla, el motivo y el ADR o la fase que la retira. |
+
+  Son datos del repo. Una política o un proceso propios no van aquí: se proponen para este estándar.
 - ADR en `docs/adr/NNNN-titulo.md` (formato MADR: contexto, decisión, consecuencias) para cada
   decisión de arquitectura y para cada excepción a este estándar.
 - Runbooks en `docs/runbooks/`: restaurar backup, rotar secretos, revertir un despliegue.
+- Ejecución autónoma con GSD: la política es [AUTONOMOUS-RUN.md](AUTONOMOUS-RUN.md), la misma en todos
+  los repos. Cada repo la carga desde `AGENTS.md`; no hay políticas por repo.
 
 ## Feature flags
 

@@ -4,7 +4,8 @@ Estándar común para todos mis repos (en cualquier organización): ramas, ciclo
 Renovate, Node y pnpm. Este repo es la única fuente de verdad; los repos solo lo referencian.
 
 Cómo se construye cada proyecto (arquitectura, tests, observabilidad, calidad, seguridad, versionado y
-documentación): [PROYECTOS.md](PROYECTOS.md).
+documentación): [PROYECTOS.md](PROYECTOS.md). Cómo trabaja un agente en una ejecución autónoma de GSD:
+[AUTONOMOUS-RUN.md](AUTONOMOUS-RUN.md).
 
 ## Ramas
 
