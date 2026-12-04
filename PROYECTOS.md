@@ -244,12 +244,25 @@ Cada proyecto declara su idioma principal en su `AGENTS.md`.
   En repos con GSD, `claude_md_path: ./AGENTS.md` en `.planning/config.json` hace que el generador
   escriba en `AGENTS.md`; se conserva lo que queda fuera de sus marcadores y no se edita dentro. Sin
   `.claude/CLAUDE.md`, para que no se carguen dos copias. Los dos ficheros se versionan.
-- `AGENTS.md` recoge: stack, comandos, idioma principal y las excepciones a este estándar.
+- `AGENTS.md` tiene las mismas secciones, en este orden, en todos los repos (las de la plantilla):
+
+  | Sección | Qué recoge |
+  |---|---|
+  | Idioma principal | Ver [Internacionalización](#internacionalización). |
+  | Stack | Apps, paquetes y librerías principales. |
+  | Comandos | Instalar, desarrollo, puertas locales (lint, typecheck, tests, build, código generado) y migraciones. |
+  | Entornos y despliegue | Workflows de despliegue, URLs de `stg` y `prod`, cómo se comprueba que una versión está desplegada y sirve tráfico, y cómo se accede a la base de datos de `stg` en solo lectura. |
+  | Gestor de tareas | Proyecto de Kaneo del repo. Kaneo es el gestor de todos los repos. |
+  | Reglas del repo | Reglas propias del dominio y del producto: qué datos son intocables, qué no se publica, con qué cuentas o destinos se prueba. |
+  | Ejecución autónoma (GSD) | El texto de la plantilla, sin cambios. |
+  | Excepciones al estándar | Cada una con la regla, el motivo y el ADR o la fase que la retira. |
+
+  Son datos del repo. Una política o un proceso propios no van aquí: se proponen para este estándar.
 - ADR en `docs/adr/NNNN-titulo.md` (formato MADR: contexto, decisión, consecuencias) para cada
   decisión de arquitectura y para cada excepción a este estándar.
 - Runbooks en `docs/runbooks/`: restaurar backup, rotar secretos, revertir un despliegue.
-- Ejecución autónoma con GSD: la política común es [AUTONOMOUS-RUN.md](AUTONOMOUS-RUN.md). Cada repo
-  la carga desde `AGENTS.md` y anota solo lo suyo en `.planning/AUTONOMOUS-RUN.md`.
+- Ejecución autónoma con GSD: la política es [AUTONOMOUS-RUN.md](AUTONOMOUS-RUN.md), la misma en todos
+  los repos. Cada repo la carga desde `AGENTS.md`; no hay políticas por repo.
 
 ## Feature flags
 
