@@ -161,7 +161,9 @@ Cada regla se puede comprobar en el diff, en el CI o en los artefactos de la fas
 10. **Datos personales fuera de logs, errores, commits e informes.** Los errores de ORM o driver (por
     ejemplo `DrizzleQueryError`) llevan los valores de la query en el mensaje y en sus `cause`: salen
     del proceso solo reducidos por el helper compartido, sin `cause`, también los que captura el SDK de
-    Sentry por su cuenta, y nunca se loguea `err.message` ni `err.stack` en crudo (ver
+    Sentry por su cuenta, y nunca se loguea `err.message` ni `err.stack` en crudo. Los spans de trazas
+    pasan por `beforeSendSpan` (estado de error, valores de `db.*`, selectores de elementos), y el error
+    de un proveedor externo nunca lleva el cuerpo de su respuesta (ver
     [Observabilidad](PROYECTOS.md#observabilidad)). Documentos de cliente, salidas crudas y datos
     personales reales no se versionan ni van a fixtures, seeds, Kaneo o informes.
 11. **Secretos:** nunca un valor en código, logs, commits ni informes, y nunca se lee un fichero de

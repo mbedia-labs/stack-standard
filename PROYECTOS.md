@@ -189,6 +189,19 @@ propio mensaje y en `detail`. Todo error sale del proceso reducido por un único
   rechaza ESLint en CI; si hace falta el texto, se usa el helper.
 - Un test de integración lanza una query real que falla con un dato personal y comprueba que no llega
   ni al log ni a Sentry.
+- **Trazas:** con `tracesSampleRate > 0`, Sentry manda spans por un canal aparte que `beforeSend` no
+  limpia. `beforeSendSpan`, en la API y en la web, pasa cada span por el mismo saneado:
+  - el mensaje de estado de un span fallido (`sentry.status.message`, `status`) queda en su código
+    (`internal_error`);
+  - se quitan los atributos `db.*` con valores de la query;
+  - se quita el selector del elemento de los spans de LCP, INP, CLS y click, y el nombre del span hecho
+    con él, porque lleva el `aria-label` o el `title`.
+
+  Un test con un span real del SDK lo cubre.
+- **Proveedores externos:** el cuerpo de una respuesta de error puede repetir lo que envió el usuario.
+  El error de un cliente HTTP lleva el status y, del cuerpo, solo el código y el tipo de error con forma
+  de identificador, nunca el cuerpo en crudo. ESLint rechaza `res.text()` o `res.json()` dentro de un
+  `new Error(...)`.
 
 La implementación vive en la plantilla.
 
