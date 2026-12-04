@@ -173,11 +173,24 @@ La petición se loguea solo como método, ruta sin query string e id: ni query s
 completas, que pueden llevar tokens o datos personales. Las líneas de dentro de la petición llevan el
 `requestId`, no el objeto de la petición.
 
-**Errores con datos de la query:** los errores de ORM o driver llevan los valores de la query
-(teléfonos, correos…): `DrizzleQueryError` los pone en el mensaje (`params: …`) y en `params`, y
-node-postgres en `detail`. El `beforeSend` de Sentry y el serializador de `err` de pino los quitan y
-dejan la SQL, que solo lleva marcadores. Un test lo cubre con un error real del ORM que lleva un dato
-personal. La implementación vive en la plantilla.
+**Errores con datos de la query:** los errores de ORM o driver llevan valores de la query (teléfonos,
+correos…): `DrizzleQueryError` en el mensaje (`params: …`) y en `params`, y el error de Postgres en su
+propio mensaje y en `detail`. Todo error sale del proceso reducido por un único helper compartido:
+
+- Un `Error` nuevo, **sin `cause`**: el mensaje principal sin los valores (la SQL se queda, solo lleva
+  marcadores), cada causa reducida a su clase (y al SQLSTATE y la restricción si es de driver), y los
+  frames del stack original. Sentry manda cada `cause` como un error enlazado con su mensaje en crudo.
+- Se reconoce el error por su clase (`instanceof`) o por su forma, nunca por `name`:
+  `DrizzleQueryError` no tiene `name` propio.
+- Lo usan el adaptador del notificador de errores, el serializador de `err` de pino y el `beforeSend`
+  de Sentry, que reduce también lo que el SDK captura por su cuenta (tareas programadas, eventos y colas
+  en `@sentry/nestjs`).
+- Un error se loguea como `{ err }`. `err.message` o `err.stack` dentro de una llamada al logger lo
+  rechaza ESLint en CI; si hace falta el texto, se usa el helper.
+- Un test de integración lanza una query real que falla con un dato personal y comprueba que no llega
+  ni al log ni a Sentry.
+
+La implementación vive en la plantilla.
 
 **Trazas:** el SDK de Sentry ya funciona sobre OpenTelemetry. Una instrumentación OpenTelemetry propia,
 con su backend, solo cuando haya varios servicios que se llamen entre sí o se agote la cuota de Sentry.
