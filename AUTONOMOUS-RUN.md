@@ -246,6 +246,10 @@ con lo demás:
   ```
 - Dentro del worktree, `pnpm install --frozen-lockfile` antes de nada. Los ejecutores no crean worktrees
   propios dentro de él: comparten `node_modules` y lo rompen.
+- Doppler guarda el proyecto y la config por directorio (`doppler setup`), y un worktree nuevo no los
+  hereda: ahí `doppler run -p <proyecto> -c <config>` responde que el proyecto no existe aunque la
+  sesión tenga acceso. Desde el worktree se usa `doppler run --scope <ruta del checkout principal> -p
+  <proyecto> -c <config> -- <cmd>`, sin volver a hacer `doppler setup` ni tocar el login.
 - Una base de datos de test por worktree cuando haya fases en paralelo.
 - Al terminar, con el PR fusionado, se borra el worktree. Si la fase queda bloqueada, se conserva y su
   ruta va en el informe.
