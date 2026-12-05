@@ -114,6 +114,17 @@ del framework (`development`, `production`, `test`).
 - Los esquemas de la API viven en `packages/contracts`. El OpenAPI se genera desde ellos y el cliente
   desde el OpenAPI: un solo esquema valida, tipa y documenta.
 - El OpenAPI generado se commitea y el CI falla si no está al día.
+- **NestJS 12 o superior:** validación nativa con Standard Schema, sin `nestjs-zod`:
+  - Entrada: `StandardSchemaValidationPipe` valida cuerpo, parámetros y query con el esquema que se
+    pasa al decorador (`@Body({ schema })`).
+  - Salida: `StandardSchemaSerializerInterceptor` valida la respuesta con su esquema y quita lo que el
+    esquema no declara. Una respuesta que no lo cumple es un 500.
+  - OpenAPI: `@nestjs/swagger` 12 genera OpenAPI 3.0 desde esos mismos esquemas, con componentes con
+    nombre.
+  - Los errores de validación siguen siendo un 400 con `{ message, error, statusCode }`, donde
+    `message` es la lista de errores.
+- **NestJS 11:** `nestjs-zod`, solo mientras el proyecto siga en esa versión. Se retira al subir a
+  NestJS 12: `nestjs-zod` 5.6.0 solo declara compatibilidad con NestJS 10 y 11.
 
 ## Datos
 
