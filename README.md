@@ -79,7 +79,6 @@ jobs:
     uses: mbedia-labs/stack-standard/.github/workflows/promote-stg-to-main.yml@<sha> # vX.Y.Z
     with:
       deploy_workflow: deploy.yml                 # varios: "deploy.yml deploy-web.yml"
-      runner: <org>-ci                            # runner self-hosted de la cuenta
       # deploy_fields: "environment=prod"         # inputs extra del deploy
       # pass_sha: true                            # añade sha=<commit promocionado>
       # release: true                             # tag vX.Y.Z, GitHub Release y CHANGELOG.md (ver Versionado)
@@ -90,6 +89,10 @@ jobs:
 
 Fijar siempre por SHA (Renovate lo actualiza con un PR), nunca `@main`. Cada workflow de deploy debe
 aceptar `workflow_dispatch` en `main`.
+
+La promoción corre siempre en `ubuntu-latest`: solo llama a la API de GitHub y usa `gh`, `jq` y `yq`,
+que la imagen de los runners propios no trae. El input `runner` ya no se usa; se ignora para no romper
+a quien aún lo pasa, y se puede quitar del caller.
 
 Un push hecho con `GITHUB_TOKEN` no dispara workflows, así que la promoción los lanza ella misma. Para
 no redesplegar lo que no ha cambiado, aplica el filtro `on.push.paths` (o `paths-ignore`) de cada
@@ -125,7 +128,8 @@ commit sí dispara el CI de `stg`.
 | Qué | Dónde |
 |---|---|
 | Jobs de ramas `renovate/*` (el CI de los PRs de Renovate) | GitHub-hosted (`ubuntu-latest`) |
-| Todo lo demás: CI de PRs propios, push a `stg`/`main`, deploys, promoción, crons | Self-hosted de la cuenta (`<org>-ci`) |
+| La promoción (`promote-stg-to-main`): solo llama a la API de GitHub y necesita `gh` | GitHub-hosted (`ubuntu-latest`), fijado en el workflow reutilizable |
+| Todo lo demás: CI de PRs propios, push a `stg`/`main`, deploys, crons | Self-hosted de la cuenta (`<org>-ci`) |
 | Cualquier job de un repo público | GitHub-hosted (un self-hosted nunca ejecuta código de un repo público) |
 
 El código que trae Renovate no se ha revisado: no corre en las máquinas propias hasta que está en
