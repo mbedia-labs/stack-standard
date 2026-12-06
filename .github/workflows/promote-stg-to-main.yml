@@ -32,7 +32,7 @@ on:
         type: boolean
         default: false
       runner:
-        description: runs-on label (callers pass vars.CI_RUNNER || 'ubuntu-latest')
+        description: Deprecated and ignored (the job always runs on ubuntu-latest). Kept so existing callers do not break
         type: string
         default: ubuntu-latest
     secrets:
@@ -44,7 +44,9 @@ permissions: {}
 
 jobs:
   promote:
-    runs-on: ${{ inputs.runner }}
+    # GitHub-hosted on purpose: it only calls the GitHub API and needs gh, jq and yq, which
+    # self-hosted runner images may lack.
+    runs-on: ubuntu-latest
     permissions:
       contents: write
       checks: read
