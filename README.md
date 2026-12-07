@@ -39,6 +39,10 @@ la sección *Pending Approval* del Dependency Dashboard del repo. Al aprobarlo, 
 nunca lo fusiona solo. Cerrar un PR de Renovate sin fusionarlo hace que ignore esa versión: para
 descartarlo, mejor dejarlo sin aprobar.
 
+TypeScript no pasa de 6.x (`allowedVersions: "<7"`) hasta que typescript-eslint soporte TS 7.0
+([typescript-eslint#10940](https://github.com/typescript-eslint/typescript-eslint/issues/10940)).
+Cuando esa issue se resuelva, se quita la regla de `default.json`.
+
 ## Uso en un repo
 
 `renovate.json`:
