@@ -75,6 +75,13 @@
       "description": "TypeScript stays below 7: typescript-eslint does not support TS 7.0 yet (https://github.com/typescript-eslint/typescript-eslint/issues/10940). Remove this rule once that issue is resolved",
       "matchPackageNames": ["typescript"],
       "allowedVersions": "<7"
+    },
+    {
+      "description": "Postgres image majors must match the managed production database (Supabase/Neon/self-hosted); bump them by hand together with the production migration",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["postgres"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
     }
   ]
 }
