@@ -43,6 +43,10 @@ TypeScript no pasa de 6.x (`allowedVersions: "<7"`) hasta que typescript-eslint 
 ([typescript-eslint#10940](https://github.com/typescript-eslint/typescript-eslint/issues/10940)).
 Cuando esa issue se resuelva, se quita la regla de `default.json`.
 
+La imagen Docker `postgres` no recibe majors (`enabled: false`): la versión debe coincidir con la
+base de datos de producción gestionada (Supabase/Neon/self-hosted), así que el major se sube a mano
+junto con la migración de producción. Minors y digests siguen llegando.
+
 ## Uso en un repo
 
 `renovate.json`:
