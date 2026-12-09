@@ -2,9 +2,14 @@ name: CI gate (reusable)
 
 # Replaces the ci job of a deploy that the promotion dispatches: instead of running CI again, it
 # checks that the commit being deployed already has a finished, green push run of the caller's CI
-# workflow on stg (or main, for a hotfix). Missing, pending or red: the job fails and the deploy
-# does not run. It never falls back to running CI.
-# Runs with the CALLER's token and repository.
+# on stg (or main, for a hotfix). Missing, pending or red: the job fails and the deploy does not
+# run. It never falls back to running CI.
+# The CI may run as its own workflow (ci.yml on push) or inside other workflows through
+# workflow_call (ci_workflows: a green push run of any of them counts). If those have a `paths`
+# filter, pass the deploy's filter in `paths`: a commit with no run passes only when no file under
+# those paths changed since the newest green run of an ancestor, so the deployed code already passed.
+# Runs with the CALLER's token and repository, and with the caller job's permissions: actions: read,
+# plus contents: read when `paths` is set (compare API).
 # Caller: see README.md ("Deploy sin repetir el CI"). Pin this workflow by SHA, never @main.
 on:
   workflow_call:
@@ -13,6 +18,16 @@ on:
         description: Caller CI workflow file whose push run must be green (e.g. ci.yml)
         type: string
         default: ci.yml
+      ci_workflows:
+        description: Space-separated workflow files; a green push run of any of them counts. Overrides ci_workflow
+        type: string
+        default: ""
+      paths:
+        description: >-
+          Whitespace-separated globs of the deploy's `paths` filter. When the commit has no run,
+          it passes if none of these changed since the newest green ancestor run. Empty: no fallback
+        type: string
+        default: ""
       sha:
         description: Commit to check. Default the commit the deploy runs on (github.sha)
         type: string
@@ -22,35 +37,83 @@ on:
         type: string
         default: "stg main"
 
-permissions: {}
+# No permissions block on purpose: the token keeps what the caller job grants (it can only be
+# lowered here). A contents: read set here would break callers that grant only actions: read.
 
 jobs:
   gate:
     # GitHub-hosted on purpose: it only calls the GitHub API with gh and jq.
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      actions: read
     steps:
       - name: Require a green CI run for the commit
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          CI_WORKFLOW: ${{ inputs.ci_workflow }}
+          CI_WORKFLOWS: ${{ inputs.ci_workflows || inputs.ci_workflow }}
+          PATHS: ${{ inputs.paths }}
           SHA: ${{ inputs.sha || github.sha }}
           BRANCHES: ${{ inputs.branches }}
         run: |
           set -euo pipefail
-          # Newest push run of CI_WORKFLOW for SHA on one of BRANCHES (reruns update the same run).
-          runs=$(gh api "repos/${GH_REPO}/actions/workflows/${CI_WORKFLOW}/runs?head_sha=${SHA}&event=push&per_page=100")
-          run=$(jq -c --arg b "${BRANCHES}" '[.workflow_runs[] | select(.head_branch | IN($b | split(" ")[]))] | first // empty' <<<"${runs}")
-          if [[ -z "${run}" ]]; then
-            echo "::error title=No CI run::${CI_WORKFLOW} has no push run on [${BRANCHES}] for ${SHA:0:7}. Not deploying."
+          read -ra workflows <<<"${CI_WORKFLOWS}"
+          # shellcheck disable=SC2016 # jq variable, not shell
+          sel='[.workflow_runs[] | select(.head_branch | IN($b | split(" ")[]))]'
+          # Push runs of every workflow on BRANCHES, newest first. $1: extra query (head_sha or status).
+          push_runs() {
+            for wf in "${workflows[@]}"; do
+              gh api "repos/${GH_REPO}/actions/workflows/${wf}/runs?event=push&per_page=100&$1" \
+                | jq -c --arg b "${BRANCHES}" "${sel}[]"
+            done | jq -sc 'sort_by(.created_at) | reverse'
+          }
+
+          # 1. A run for SHA itself (reruns update the same run): the newest green one, else the newest.
+          runs=$(push_runs "head_sha=${SHA}")
+          run=$(jq -c '(map(select(.conclusion == "success")) + .) | first // empty' <<<"${runs}")
+          if [[ -n "${run}" ]]; then
+            read -r name status conclusion branch url < <(jq -r '"\(.path | split("/") | last) \(.status) \(.conclusion // "-") \(.head_branch) \(.html_url)"' <<<"${run}")
+            if [[ "${status}" != "completed" || "${conclusion}" != "success" ]]; then
+              echo "::error title=CI not green::${name} on ${branch} for ${SHA:0:7} is ${conclusion}/${status}: ${url}. Not deploying."
+              exit 1
+            fi
+            echo "${name} green on ${branch} for ${SHA:0:7}: ${url}"
+            exit 0
+          fi
+          if [[ -z "${PATHS//[[:space:]]/}" ]]; then
+            echo "::error title=No CI run::[${CI_WORKFLOWS}] has no push run on [${BRANCHES}] for ${SHA:0:7}. Not deploying."
             exit 1
           fi
-          read -r status conclusion branch url < <(jq -r '"\(.status) \(.conclusion // "-") \(.head_branch) \(.html_url)"' <<<"${run}")
-          if [[ "${status}" != "completed" || "${conclusion}" != "success" ]]; then
-            echo "::error title=CI not green::${CI_WORKFLOW} on ${branch} for ${SHA:0:7} is ${conclusion}/${status}: ${url}. Not deploying."
+
+          # 2. No run (the paths filter skipped it): newest green run of an ancestor of SHA. Pass only
+          # if nothing under PATHS changed between them, so this deploy ships code that passed CI.
+          base=""
+          for b in $(push_runs "status=success" | jq -r '.[].head_sha' | awk '!seen[$0]++'); do
+            # shortcut: checks the newest 100 green runs per workflow; enough for a linear stg.
+            st=$(gh api "repos/${GH_REPO}/compare/${b}...${SHA}?per_page=1" --jq .status) || {
+              echo "::error title=Compare failed::cannot compare ${b:0:7}...${SHA:0:7}: unknown commit, or the caller job lacks contents: read. Not deploying."
+              exit 1
+            }
+            if [[ "${st}" == "ahead" ]]; then base="${b}"; break; fi
+          done
+          if [[ -z "${base}" ]]; then
+            echo "::error title=No CI run::${SHA:0:7} has no push run of [${CI_WORKFLOWS}] on [${BRANCHES}] and no green ancestor run. Not deploying."
             exit 1
           fi
-          echo "${CI_WORKFLOW} green on ${branch} for ${SHA:0:7}: ${url}"
+          cmp=$(gh api "repos/${GH_REPO}/compare/${base}...${SHA}?per_page=1")
+          # The compare API lists at most 300 files: at the limit the list may be cut, so fail closed.
+          if [[ $(jq '.files | length' <<<"${cmp}") -ge 300 ]]; then
+            echo "::error title=Diff too large::${base:0:7}...${SHA:0:7} changes 300+ files; cannot prove ${PATHS} unchanged. Not deploying."
+            exit 1
+          fi
+          # Glob to regex, wider than GitHub's (* and ** both match across /): extra matches only fail.
+          touched=$(jq -r --arg p "${PATHS}" '
+            [$p | splits("\\s+") | select(length > 0)
+              | if startswith("!") then error("negated pattern \(.) is not supported") else . end
+              | "^" + (gsub("(?<c>[.+^$(){}|\\[\\]\\\\])"; "\\\(.c)") | gsub("\\*+"; ".*") | gsub("\\?"; ".")) + "$"] as $re
+            | .files[] | [.filename, .previous_filename // empty][]
+            | select(. as $f | any($re[]; . as $r | $f | test($r)))' <<<"${cmp}" | sort -u)
+          if [[ -n "${touched}" ]]; then
+            echo "::error title=Changed since green CI::${SHA:0:7} has no CI run and changes deployed paths since ${base:0:7}, the newest green ancestor: $(tr "\n" " " <<<"${touched}"). Not deploying."
+            exit 1
+          fi
+          echo "${SHA:0:7} has no CI run; nothing under the deploy paths changed since ${base:0:7}, green in [${CI_WORKFLOWS}]."
