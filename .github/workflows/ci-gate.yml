@@ -1,0 +1,56 @@
+name: CI gate (reusable)
+
+# Replaces the ci job of a deploy that the promotion dispatches: instead of running CI again, it
+# checks that the commit being deployed already has a finished, green push run of the caller's CI
+# workflow on stg (or main, for a hotfix). Missing, pending or red: the job fails and the deploy
+# does not run. It never falls back to running CI.
+# Runs with the CALLER's token and repository.
+# Caller: see README.md ("Deploy sin repetir el CI"). Pin this workflow by SHA, never @main.
+on:
+  workflow_call:
+    inputs:
+      ci_workflow:
+        description: Caller CI workflow file whose push run must be green (e.g. ci.yml)
+        type: string
+        default: ci.yml
+      sha:
+        description: Commit to check. Default the commit the deploy runs on (github.sha)
+        type: string
+        default: ""
+      branches:
+        description: Space-separated branches whose push run counts
+        type: string
+        default: "stg main"
+
+permissions: {}
+
+jobs:
+  gate:
+    # GitHub-hosted on purpose: it only calls the GitHub API with gh and jq.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Require a green CI run for the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CI_WORKFLOW: ${{ inputs.ci_workflow }}
+          SHA: ${{ inputs.sha || github.sha }}
+          BRANCHES: ${{ inputs.branches }}
+        run: |
+          set -euo pipefail
+          # Newest push run of CI_WORKFLOW for SHA on one of BRANCHES (reruns update the same run).
+          runs=$(gh api "repos/${GH_REPO}/actions/workflows/${CI_WORKFLOW}/runs?head_sha=${SHA}&event=push&per_page=100")
+          run=$(jq -c --arg b "${BRANCHES}" '[.workflow_runs[] | select(.head_branch | IN($b | split(" ")[]))] | first // empty' <<<"${runs}")
+          if [[ -z "${run}" ]]; then
+            echo "::error title=No CI run::${CI_WORKFLOW} has no push run on [${BRANCHES}] for ${SHA:0:7}. Not deploying."
+            exit 1
+          fi
+          read -r status conclusion branch url < <(jq -r '"\(.status) \(.conclusion // "-") \(.head_branch) \(.html_url)"' <<<"${run}")
+          if [[ "${status}" != "completed" || "${conclusion}" != "success" ]]; then
+            echo "::error title=CI not green::${CI_WORKFLOW} on ${branch} for ${SHA:0:7} is ${conclusion}/${status}: ${url}. Not deploying."
+            exit 1
+          fi
+          echo "${CI_WORKFLOW} green on ${branch} for ${SHA:0:7}: ${url}"
