@@ -132,6 +132,8 @@ jobs:
     uses: mbedia-labs/stack-standard/.github/workflows/ci-gate.yml@<sha> # vX.Y.Z
     # with:
     #   ci_workflow: ci.yml          # fichero del CI cuyo push debe estar en verde (por defecto ci.yml)
+    #   ci_workflows: ""             # varios ficheros; basta un push en verde de uno (sustituye a ci_workflow)
+    #   paths: ""                    # globs del filtro paths del deploy (ver abajo); vacío: sin alternativa
     #   sha: ${{ inputs.sha }}       # solo si el deploy despliega inputs.sha (pass_sha); por defecto github.sha
     #   branches: "stg main"         # ramas cuyo push cuenta (por defecto "stg main")
   deploy:
@@ -144,6 +146,40 @@ jobs:
 Un deploy que solo tiene `workflow_dispatch` puede quitar el job `ci` y dejar `needs: ci-gate`. Los
 jobs que dependían de `ci` (por ejemplo `needs: [ci, deploy]`) pasan a la misma condición. Un
 lanzamiento manual del deploy también pasa por la puerta: solo despliega commits con el CI en verde.
+
+#### CI dentro del deploy (`workflow_call`) y filtro `paths`
+
+Si `ci.yml` no corre en el push, sino que cada deploy lo llama con `workflow_call` en su job `ci`, no
+hay push run de `ci.yml`: el CI en verde es el push run del propio deploy. Se pasan en `ci_workflows`
+todos los workflows que llaman al mismo CI; basta uno en verde para el commit, porque el CI es el
+mismo. Cuenta el run entero: si el deploy a `stg` falló, ese run no vale.
+
+Si esos workflows tienen filtro `paths`, el commit promocionado puede no tener ningún run (por
+ejemplo, solo cambió el changelog o la documentación). Con `paths` (los mismos globs del filtro del
+deploy, separados por espacios o saltos de línea), la puerta busca el run en verde más reciente de un
+antecesor del commit en esas ramas y compara los dos con la API de GitHub, sin checkout. Si ningún
+fichero de esos `paths` cambió, el código que despliega ese deploy es el que ya pasó el CI y la puerta
+pasa; si alguno cambió, falla. La comparación es conservadora: `*` también cruza `/`, no admite
+patrones negados (`!`) y con 300 ficheros o más falla. Sin un run del commit ni `paths`, falla como
+antes. Un run del commit pendiente o en rojo falla siempre, sin buscar antecesores.
+
+```yaml
+  ci-gate:
+    if: github.event_name == 'workflow_dispatch'
+    permissions:
+      actions: read
+      contents: read                 # la comparación de commits la necesita
+    uses: mbedia-labs/stack-standard/.github/workflows/ci-gate.yml@<sha> # vX.Y.Z
+    with:
+      ci_workflows: deploy.yml deploy-web.yml
+      paths: |                       # copia del filtro on.push.paths de este deploy
+        apps/api/**
+        .github/workflows/deploy.yml
+        pnpm-lock.yaml
+```
+
+El job `gate` no declara permisos: usa los que le da el job que lo llama. Con `actions: read` basta
+sin `paths`; con `paths` hace falta también `contents: read`.
 
 ## Versionado
 
