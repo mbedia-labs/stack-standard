@@ -108,6 +108,43 @@ workflow a los ficheros cambiados desde el `main` anterior, con las mismas regla
 deploy sin filtro se lanza siempre. Por eso hay que listar en `deploy_workflow` todos los deploys de
 producción, también los que solo cambian de vez en cuando (por ejemplo una imagen de terceros).
 
+### Deploy sin repetir el CI
+
+La promoción lleva a `main` un commit que ya pasó el CI en `stg`. El deploy que ella lanza
+(`workflow_dispatch`) no vuelve a ejecutar el CI: lo sustituye el workflow reutilizable `ci-gate.yml`,
+un job de segundos que consulta la API de GitHub y exige que el commit desplegado tenga una ejecución
+de push del CI en `stg` (o en `main`, para un hotfix) terminada en verde. Si falta, está en curso o
+está en rojo, falla y el deploy no corre. Nunca vuelve a ejecutar el CI como alternativa. El CI de los
+PR y de cada push a `stg`, y un deploy lanzado por push, siguen igual.
+
+En cada workflow de deploy de producción (`deploy.yml`, `deploy-web.yml`…):
+
+```yaml
+jobs:
+  ci:
+    if: github.event_name != 'workflow_dispatch'   # push: el CI de siempre
+    uses: ./.github/workflows/ci.yml
+    # (secrets y permisos como ya estuvieran)
+  ci-gate:
+    if: github.event_name == 'workflow_dispatch'   # promoción o lanzamiento manual
+    permissions:
+      actions: read
+    uses: mbedia-labs/stack-standard/.github/workflows/ci-gate.yml@<sha> # vX.Y.Z
+    # with:
+    #   ci_workflow: ci.yml          # fichero del CI cuyo push debe estar en verde (por defecto ci.yml)
+    #   sha: ${{ inputs.sha }}       # solo si el deploy despliega inputs.sha (pass_sha); por defecto github.sha
+    #   branches: "stg main"         # ramas cuyo push cuenta (por defecto "stg main")
+  deploy:
+    needs: [ci, ci-gate]
+    # Uno de los dos se salta: el deploy corre si el otro está en verde.
+    if: ${{ !cancelled() && (needs.ci.result == 'success' || needs.ci-gate.result == 'success') }}
+    # …
+```
+
+Un deploy que solo tiene `workflow_dispatch` puede quitar el job `ci` y dejar `needs: ci-gate`. Los
+jobs que dependían de `ci` (por ejemplo `needs: [ci, deploy]`) pasan a la misma condición. Un
+lanzamiento manual del deploy también pasa por la puerta: solo despliega commits con el CI en verde.
+
 ## Versionado
 
 Con `release: true`, tras el fast-forward de `main` la promoción:

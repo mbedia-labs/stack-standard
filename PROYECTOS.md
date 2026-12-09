@@ -251,6 +251,9 @@ Cada proyecto declara su idioma principal en su `AGENTS.md`.
   coincida con sus patrones de test (`*-test.*`, `test-*.*`), por ejemplo un script que purga datos de
   prueba.
 - Commits convencionales (`feat:`, `fix:`, `docs:`…). De ellos salen la versión y el changelog.
+- El CI completo corre en los PR y en cada push a `stg`, una sola vez por commit. El deploy de
+  producción que lanza la promoción no lo repite: usa `ci-gate.yml`, que exige el CI de ese commit en
+  verde (ver [Deploy sin repetir el CI](README.md#deploy-sin-repetir-el-ci)).
 
 ## Seguridad
 
