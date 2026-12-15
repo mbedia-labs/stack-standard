@@ -250,8 +250,8 @@ corren a la vez. Por eso un job nunca ocupa un puerto fijo del host:
 
 - Node 26 LTS: `.nvmrc` = `26`, `engines.node` = `>=26`, `node-version-file: .nvmrc` en CI, `FROM node:26-*` en Docker. El salto de mayor se aprueba en el Dependency Dashboard y llega como PR manual; `engines.node` se sube a mano en ese mismo PR.
 - pnpm es el único gestor: `packageManager: pnpm@<última>`. Nada de npm, npx, yarn ni bun. La config de pnpm va en `pnpm-workspace.yaml`.
-- `minimumReleaseAge`: 7 días en pnpm y en Renovate. No se salta nunca. Es lo que exige la regla de
-  Semgrep `p/default`: los paquetes comprometidos se suelen detectar en días.
+- En los proyectos, pnpm y Renovate mantienen `minimumReleaseAge` en 7 días para paquetes npm.
+  Las [alertas de seguridad](#ciclo-semanal) de Renovate pueden abrir un PR antes.
 - `pnpm-workspace.yaml` lleva siempre:
 
   ```yaml
@@ -259,6 +259,24 @@ corren a la vez. Por eso un job nunca ocupa un puerto fijo del host:
   blockExoticSubdeps: true
   trustPolicy: no-downgrade
   ```
+
+### Herramientas de IA de uso local
+
+La espera general es de 7 días. En equipos que adopten la excepción local, `update-stack`
+puede actualizar las siguientes herramientas tras **48 horas** desde la publicación:
+
+- Claude Code, Codex CLI, OpenCode y GSD globales con pnpm.
+- Headroom, MemPalace y Graphify en sus entornos aislados de pipx o uv.
+
+La espera de 48 horas también afecta a las dependencias que se resuelvan en esa operación.
+Ejecuta la actualización por separado, fuera de los repositorios. Por ejemplo:
+
+```bash
+PNPM_CONFIG_MINIMUM_RELEASE_AGE=2880 pnpm add -g @openai/codex@latest
+```
+
+No exportes la variable ni cambies la configuración global de pnpm. La excepción no se
+aplica a los proyectos, al CI ni al preset de Renovate.
 
 ## Imágenes Docker
 
