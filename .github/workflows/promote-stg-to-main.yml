@@ -6,6 +6,8 @@ name: Promote stg → main (reusable)
 # commits), and CHANGELOG.md is regenerated on stg. Then each of the caller's production deploy
 # workflows is dispatched, unless its own on.push.paths / paths-ignore filter excludes every file
 # changed since the previous main (same rule a normal push applies).
+# With deps_verified: true it also refuses a commit whose dependency manifests no green nightly
+# heavy run tested (nightly-deps-check.yml, scripts/deps-verified.mjs). Off by default.
 # Runs with the CALLER's token and repository.
 # Caller: see README.md ("Uso en un repo"). Pin this workflow by SHA, never @main.
 on:
@@ -31,6 +33,24 @@ on:
         description: Also pass version=vX.Y.Z to every deploy workflow (needs release true)
         type: boolean
         default: false
+      deps_verified:
+        description: >-
+          Refuse to promote a stg commit whose dependency manifests no green nightly heavy run has
+          tested (nightly-deps-check.yml). Off by default
+        type: boolean
+        default: false
+      deps_workflow:
+        description: Caller's nightly heavy checks workflow file (with deps_verified)
+        type: string
+        default: nightly-heavy-checks.yml
+      deps_jobs:
+        description: Space-separated names of its heavy jobs that must have succeeded (with deps_verified)
+        type: string
+        default: heavy
+      deps_paths:
+        description: Space-separated git pathspecs of the dependency manifests (with deps_verified). Empty = the script's default
+        type: string
+        default: ""
       runner:
         description: Deprecated and ignored (the job always runs on ubuntu-latest). Kept so existing callers do not break
         type: string
@@ -52,11 +72,35 @@ jobs:
       checks: read
       actions: write
     steps:
+      # deps_verified: full stg history to diff manifests, and the script at this workflow's commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.deps_verified
+        with:
+          ref: stg
+          fetch-depth: 0
+          path: .deps/repo
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.deps_verified
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .deps/tools
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: inputs.deps_verified
+        with:
+          node-version: 26
+
       - name: Fast-forward main to stg
         id: promote
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          DEPS_VERIFIED: ${{ inputs.deps_verified }}
+          DEPS_WORKFLOW: ${{ inputs.deps_workflow }}
+          DEPS_JOBS: ${{ inputs.deps_jobs }}
+          DEPS_PATHS: ${{ inputs.deps_paths }}
         run: |
           set -euo pipefail
           echo "promoted=false" >> "$GITHUB_OUTPUT"
@@ -97,6 +141,17 @@ jobs:
             fi
             echo "::error title=stg not green::no commit in main...stg has push runs on stg"
             exit 1
+          fi
+
+          # Renovate PRs skip the heavy tests; a nightly on stg runs them. Refuse dependencies it has not verified.
+          if [[ "${DEPS_VERIFIED}" == "true" ]]; then
+            rc=0
+            why=$(cd .deps/repo && DEPS_BRANCH=stg node ../tools/scripts/deps-verified.mjs "${sha}" 2>&1) || rc=$?
+            if [[ "${rc}" != "0" ]]; then
+              echo "::error title=Dependencies not verified::${sha:0:7}: ${why//$'\n'/ }. Run ${DEPS_WORKFLOW} on stg (workflow_dispatch) and, once green, rerun this workflow."
+              exit 1
+            fi
+            echo "${why}"
           fi
 
           old_main=$(gh api "repos/${GH_REPO}/git/ref/heads/main" --jq .object.sha)
