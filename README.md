@@ -91,6 +91,7 @@ jobs:
       # pass_sha: true                            # añade sha=<commit promocionado>
       # release: true                             # tag vX.Y.Z, GitHub Release y CHANGELOG.md (ver Versionado)
       # pass_version: true                        # añade version=vX.Y.Z (requiere release)
+      # deps_verified: true                       # exige el nocturno de dependencias (ver Tests pesados de Renovate)
     # secrets:
     #   stg_token: ${{ secrets.STG_TOKEN }}       # solo si stg está protegida (ver Versionado)
 ```
@@ -181,6 +182,90 @@ antes. Un run del commit pendiente o en rojo falla siempre, sin buscar antecesor
 El job `gate` no declara permisos: usa los que le da el job que lo llama. Con `actions: read` basta
 sin `paths`; con `paths` hace falta también `contents: read`.
 
+## Tests pesados de Renovate, de noche
+
+Los tests pesados (e2e, Playwright) de cada PR de Renovate gastan muchos minutos de GitHub-hosted y casi
+nunca fallan por un minor o un patch. Por eso los PR de Renovate se los saltan y los ejecuta un
+workflow nocturno sobre `stg`, solo cuando cambian las dependencias. La promoción puede exigir que ese
+nocturno haya cubierto las dependencias del commit que lleva a producción.
+
+### En el CI de los PR
+
+Cada job o step pesado lleva:
+
+```yaml
+if: ${{ !startsWith(github.head_ref || github.ref_name, 'renovate/') }}
+```
+
+Un step saltado deja el job en verde, y un job saltado por su `if` cuenta como superado en los checks
+obligatorios, así que el automerge de Renovate no se bloquea. Lint, typecheck, unitarios, build y
+auditorías siguen en los PR de Renovate.
+
+### El nocturno
+
+`templates/nightly-heavy-checks.yml` se copia a `.github/workflows/nightly-heavy-checks.yml`. Su primer
+job llama al reutilizable `nightly-deps-check.yml`, que hace:
+
+1. **Desde el `schedule`** (corre en `main`): lanza el mismo workflow por `workflow_dispatch` sobre
+   `stg` y termina. Los tests pesados nunca corren desde `main`.
+2. **En `stg`**: compara los manifiestos de dependencias del commit (`pnpm-lock.yaml`,
+   `pnpm-workspace.yaml`, `.npmrc`, `.nvmrc` y todos los `package.json`) con los de cada commit que
+   probó un nocturno anterior en verde. Si coinciden con alguno, sale en verde sin ejecutar nada. Si
+   no, el output `run` vale `true` y corren los jobs pesados del caller (`heavy`).
+
+Cuenta como prueba un run por `workflow_dispatch` en `stg` del nocturno con todos los jobs de
+`heavy_jobs` en `success`. Un run sin cambios (jobs pesados saltados) no cuenta. La comparación es por
+contenido: no importa si los commits son antecesores. El script es `scripts/deps-verified.mjs` de este
+repo, en el mismo commit que el workflow fijado (`job.workflow_sha`); sus tests, en
+`scripts/deps-verified.test.mjs`.
+
+Inputs de `nightly-deps-check.yml`:
+
+| Input | Por defecto | Qué |
+|---|---|---|
+| `branch` | `stg` | Rama donde corren los tests pesados |
+| `heavy_jobs` | `heavy` | Nombres de los jobs pesados del caller, separados por espacios. Si el job llama a un workflow reutilizable, cuentan todos sus `heavy / …` |
+| `paths` | vacío | Pathspecs de git de los manifiestos; vacío = la lista de arriba |
+| `runs_on` | `ubuntu-latest` | Etiqueta del runner de la comprobación. En un repo privado, la del runner propio |
+
+El job necesita `contents: read` y `actions: write` (para lanzar el workflow sobre `stg`). Los jobs
+pesados del caller van en el runner que ya usen en `stg`: el código de `stg` ya pasó la espera de
+`minimumReleaseAge` (ver [Runners](#runners)).
+
+**La hora del cron no importa.** `schedule` solo corre en la rama por defecto y GitHub lo arranca con
+retraso: con el cron a las 01:30 UTC se han visto arranques entre las 14:54 y las 20:48 UTC. Nada
+depende de que el nocturno termine antes de la promoción: si no ha cubierto las dependencias, la
+promoción se bloquea y se reintenta tras lanzarlo a mano. El workflow solo existe para `schedule` y
+`workflow_dispatch` cuando está en `main`.
+
+### La comprobación en la promoción
+
+Con `deps_verified: true`, `promote-stg-to-main.yml` elige el commit de `stg` como siempre y, antes del
+fast-forward, aplica el mismo script a ese commit. Si sus manifiestos no coinciden con los de un commit
+que probó un nocturno en verde, falla con `Dependencies not verified` y no promociona. Desactivado por
+defecto. Para activarlo con una variable del repo: `deps_verified: ${{ vars.DEPS_VERIFIED == 'true' }}`.
+
+| Input | Por defecto | Qué |
+|---|---|---|
+| `deps_verified` | `false` | Activa la comprobación |
+| `deps_workflow` | `nightly-heavy-checks.yml` | Fichero del nocturno del caller |
+| `deps_jobs` | `heavy` | Igual que `heavy_jobs` del nocturno |
+| `deps_paths` | vacío | Igual que `paths` del nocturno |
+
+Para desbloquear: `gh workflow run nightly-heavy-checks.yml --ref stg` y, cuando termine en verde,
+relanzar la promoción.
+
+### Adoptarlo en un repo
+
+1. En el CI de los PR, el `if` de arriba en cada job o step pesado. Si el nocturno llamará al CI, un
+   input (por ejemplo `heavy_only`) que deje solo la parte pesada.
+2. `templates/nightly-heavy-checks.yml` en `.github/workflows/`, con el SHA de este repo y el job
+   `heavy` adaptado (llamar al CI o escribir los steps).
+3. Fusionar en `stg` y promocionar a `main` (el `schedule` y el `workflow_dispatch` se leen de `main`).
+4. Primer nocturno a mano: `gh workflow run nightly-heavy-checks.yml --ref stg`. Sin pruebas previas
+   ejecuta los tests pesados y deja la primera prueba.
+5. Tras unos días en verde, `deps_verified: true` en la promoción.
+
 ## Versionado
 
 Con `release: true`, tras el fast-forward de `main` la promoción:
@@ -208,7 +293,7 @@ commit sí dispara el CI de `stg`.
 
 | Qué | Dónde |
 |---|---|
-| Jobs de ramas `renovate/*` (el CI de los PRs de Renovate) | GitHub-hosted (`ubuntu-latest`) |
+| Jobs de ramas `renovate/*` (el CI de los PRs de Renovate, sin los tests pesados) | GitHub-hosted (`ubuntu-latest`) |
 | La promoción (`promote-stg-to-main`): solo llama a la API de GitHub y necesita `gh` | GitHub-hosted (`ubuntu-latest`), fijado en el workflow reutilizable |
 | Todo lo demás: CI de PRs propios, push a `stg`/`main`, deploys, crons | Self-hosted de la cuenta (`<org>-ci`) |
 | Cualquier job de un repo público | GitHub-hosted (un self-hosted nunca ejecuta código de un repo público) |

@@ -1,0 +1,38 @@
+# Copy to .github/workflows/nightly-heavy-checks.yml. See README.md ("Tests pesados de Renovate, de noche").
+# Renovate PRs skip the heavy jobs (e2e, Playwright); this runs them on stg after any dependency change.
+name: Nightly heavy checks
+
+on:
+  schedule:
+    # Only fires on the default branch, and often hours late: nothing may depend on this time.
+    - cron: '30 1 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: nightly-heavy-checks-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  detect:
+    permissions:
+      contents: read
+      actions: write # dispatches this workflow on stg when the schedule fires on main
+    uses: mbedia-labs/stack-standard/.github/workflows/nightly-deps-check.yml@<sha> # vX.Y.Z
+    # with:
+    #   branch: stg             # integration branch (default stg)
+    #   heavy_jobs: heavy       # names of the jobs below that must succeed (default heavy)
+    #   paths: ""               # dependency manifests; empty = lockfile, workspace, .npmrc, .nvmrc, package.json
+    #   runs_on: ubuntu-latest  # runner label for the check (default ubuntu-latest)
+
+  # The heavy tests. Either call the CI with the heavy part only, or write the steps here.
+  heavy:
+    needs: detect
+    if: needs.detect.outputs.run == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      heavy_only: true # an input of the caller's CI; adapt to its own
+    secrets: inherit

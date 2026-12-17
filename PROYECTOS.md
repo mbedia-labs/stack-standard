@@ -254,6 +254,8 @@ Cada proyecto declara su idioma principal en su `AGENTS.md`.
 - El CI completo corre en los PR y en cada push a `stg`, una sola vez por commit. El deploy de
   producción que lanza la promoción no lo repite: usa `ci-gate.yml`, que exige el CI de ese commit en
   verde (ver [Deploy sin repetir el CI](README.md#deploy-sin-repetir-el-ci)).
+- Los PR de Renovate se saltan los tests pesados (e2e, Playwright); un nocturno los ejecuta en `stg`
+  cuando cambian las dependencias (ver [Tests pesados de Renovate, de noche](README.md#tests-pesados-de-renovate-de-noche)).
 
 ## Seguridad
 

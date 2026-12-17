@@ -1,0 +1,106 @@
+name: Nightly dependency check (reusable)
+
+# First job of a repo's nightly heavy checks (e2e, Playwright), which Renovate PRs skip. Decides
+# whether the caller's heavy jobs must run on the integration branch tonight:
+# - Called from the schedule (or any ref other than `branch`): schedules only run on the default
+#   branch, so it dispatches the caller's own workflow on `branch` and outputs run=false.
+# - Called on `branch`: outputs run=true only when the dependency manifests of github.sha differ from
+#   every commit a previous green nightly tested (scripts/deps-verified.mjs). Unchanged: run=false
+#   and the nightly ends green without running anything.
+# A dispatched run on `branch` whose heavy jobs succeed is the evidence promote-stg-to-main.yml
+# checks with deps_verified: true. Nothing depends on the time the schedule fires.
+# Runs with the CALLER's token and repository; the caller job grants contents: read and actions: write.
+# Caller: see README.md ("Tests pesados de Renovate, de noche"). Pin this workflow by SHA, never @main.
+on:
+  workflow_call:
+    inputs:
+      branch:
+        description: Integration branch whose dependencies the heavy jobs verify
+        type: string
+        default: stg
+      heavy_jobs:
+        description: Space-separated names of the caller's heavy jobs (the job id when it has no name); all must succeed for a run to count
+        type: string
+        default: heavy
+      paths:
+        description: Space-separated git pathspecs of the dependency manifests. Empty = lockfile, workspace, .npmrc, .nvmrc and every package.json
+        type: string
+        default: ""
+      runs_on:
+        description: Runner label for this job (it needs git and network to api.github.com)
+        type: string
+        default: ubuntu-latest
+    outputs:
+      run:
+        description: "'true' when the caller's heavy jobs must run in this run"
+        value: ${{ jobs.detect.outputs.run }}
+
+permissions: {}
+
+jobs:
+  detect:
+    runs-on: ${{ inputs.runs_on }}
+    timeout-minutes: 10
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - name: Dispatch the nightly on the integration branch
+        if: github.ref_name != inputs.branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          BRANCH: ${{ inputs.branch }}
+        run: |
+          set -euo pipefail
+          # github.workflow_ref is the caller's: owner/repo/.github/workflows/<file>@<ref>.
+          wf="${WORKFLOW_REF%@*}"
+          wf="${wf##*/}"
+          gh workflow run "${wf}" --ref "${BRANCH}"
+          echo "::notice::dispatched ${wf} on ${BRANCH}; that run decides whether the heavy jobs run"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.ref_name == inputs.branch
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The script lives here, at this workflow's own commit (github.* describes the caller).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.ref_name == inputs.branch
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .stack-standard
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: github.ref_name == inputs.branch
+        with:
+          node-version: 26
+
+      - name: Compare dependency manifests with the last verified nightly
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          ON_BRANCH: ${{ github.ref_name == inputs.branch }}
+          DEPS_BRANCH: ${{ inputs.branch }}
+          DEPS_JOBS: ${{ inputs.heavy_jobs }}
+          DEPS_PATHS: ${{ inputs.paths }}
+        run: |
+          set -euo pipefail
+          if [[ "${ON_BRANCH}" != "true" ]]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          wf="${WORKFLOW_REF%@*}"
+          export DEPS_WORKFLOW="${wf##*/}"
+          rc=0
+          node .stack-standard/scripts/deps-verified.mjs "${GITHUB_SHA}" || rc=$?
+          case "${rc}" in
+            0) echo "run=false" >> "$GITHUB_OUTPUT"; echo "::notice::dependencies unchanged; heavy jobs skipped" ;;
+            1) echo "run=true" >> "$GITHUB_OUTPUT"; echo "::notice::dependencies changed; running the heavy jobs" ;;
+            *) exit "${rc}" ;;
+          esac
