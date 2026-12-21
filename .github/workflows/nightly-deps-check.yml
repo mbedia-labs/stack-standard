@@ -41,6 +41,10 @@ jobs:
   detect:
     runs-on: ${{ inputs.runs_on }}
     timeout-minutes: 10
+    # The workflow-level permissions: {} would leave the token empty; the caller must grant these too.
+    permissions:
+      contents: read
+      actions: write
     outputs:
       run: ${{ steps.check.outputs.run }}
     steps:
