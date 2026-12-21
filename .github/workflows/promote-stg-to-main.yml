@@ -52,7 +52,9 @@ on:
         type: string
         default: ""
       runner:
-        description: Deprecated and ignored (the job always runs on ubuntu-latest). Kept so existing callers do not break
+        description: >-
+          Runner for the job: a label (e.g. "my-org-ci") or a JSON array of labels
+          (e.g. '["self-hosted","linux"]'). It needs bash, gh, jq and GNU coreutils; yq is optional
         type: string
         default: ubuntu-latest
     secrets:
@@ -64,14 +66,24 @@ permissions: {}
 
 jobs:
   promote:
-    # GitHub-hosted on purpose: it only calls the GitHub API and needs gh, jq and yq, which
-    # self-hosted runner images may lack.
-    runs-on: ubuntu-latest
+    # GitHub-hosted by default. A self-hosted runner must have gh and jq (checked below); without
+    # yq every deploy is dispatched without applying its paths filter.
+    runs-on: ${{ startsWith(inputs.runner, '[') && fromJSON(inputs.runner) || inputs.runner }}
     permissions:
       contents: write
       checks: read
       actions: write
     steps:
+      - name: Check the runner's tools
+        run: |
+          missing=""
+          for t in gh jq git base64; do command -v "${t}" >/dev/null || missing+=" ${t}"; done
+          if [[ -n "${missing}" ]]; then
+            echo "::error title=Runner lacks tools::missing:${missing}. Install them on the runner or call this workflow with runner: ubuntu-latest."
+            exit 1
+          fi
+          command -v yq >/dev/null || echo "::notice::yq not on this runner: deploys will be dispatched without checking their paths filter"
+
       # deps_verified: full stg history to diff manifests, and the script at this workflow's commit.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: inputs.deps_verified
