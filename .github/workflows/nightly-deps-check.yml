@@ -19,7 +19,7 @@ on:
         type: string
         default: stg
       heavy_jobs:
-        description: Space-separated names of the caller's heavy jobs (the job id when it has no name); all must succeed for a run to count
+        description: Names of the caller's heavy jobs, space-separated (comma- or newline-separated if a name has spaces) (the job id when it has no name); all must succeed for a run to count
         type: string
         default: heavy
       paths:
