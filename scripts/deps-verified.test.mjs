@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 
-import { DEFAULT_PATHS, heavyGreen, verify } from './deps-verified.mjs';
+import { DEFAULT_PATHS, heavyGreen, jobNames, verify } from './deps-verified.mjs';
 
 // A throwaway repo: c1 (deps A) -> c2 (code only) -> c3 (deps B, e.g. a Renovate bump).
 let dir;
@@ -73,4 +73,24 @@ test('heavyGreen: jobs of a called reusable workflow count under the caller job 
   assert.equal(heavyGreen([{ name: 'heavy / e2e', conclusion: 'success' }, { name: 'heavy / playwright', conclusion: 'success' }], ['heavy']), true);
   assert.equal(heavyGreen([{ name: 'heavy / e2e', conclusion: 'success' }, { name: 'heavy / playwright', conclusion: 'failure' }], ['heavy']), false);
   assert.equal(heavyGreen([{ name: 'heavy', conclusion: 'success' }], ['heavy', 'playwright']), false);
+});
+
+test('heavyGreen: inner jobs skipped by their own if count when another inner job succeeded', () => {
+  const j = (name, conclusion) => ({ name: `heavy / ${name}`, conclusion });
+  // success + skipped: counts
+  assert.equal(heavyGreen([j('e2e', 'success'), j('changes', 'skipped'), j('Conventional commits', 'skipped')], ['heavy']), true);
+  // failure or cancelled next to the skipped ones: does not count
+  assert.equal(heavyGreen([j('e2e', 'success'), j('changes', 'skipped'), j('playwright', 'failure')], ['heavy']), false);
+  assert.equal(heavyGreen([j('e2e', 'success'), j('changes', 'skipped'), j('playwright', 'cancelled')], ['heavy']), false);
+  // every inner job skipped: does not count
+  assert.equal(heavyGreen([j('e2e', 'skipped'), j('changes', 'skipped')], ['heavy']), false);
+  // a skipped top-level heavy job: does not count
+  assert.equal(heavyGreen([{ name: 'heavy', conclusion: 'skipped' }], ['heavy']), false);
+  assert.equal(heavyGreen([{ name: 'heavy', conclusion: 'skipped' }, j('e2e', 'success')], ['heavy']), false);
+});
+
+test('jobNames: spaces split by default; commas or newlines allow names with spaces', () => {
+  assert.deepEqual(jobNames('heavy e2e'), ['heavy', 'e2e']);
+  assert.deepEqual(jobNames('heavy, pr checks'), ['heavy', 'pr checks']);
+  assert.deepEqual(jobNames('heavy / pr-checks\ne2e\n'), ['heavy / pr-checks', 'e2e']);
 });

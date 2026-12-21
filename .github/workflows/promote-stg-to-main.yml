@@ -44,7 +44,7 @@ on:
         type: string
         default: nightly-heavy-checks.yml
       deps_jobs:
-        description: Space-separated names of its heavy jobs that must have succeeded (with deps_verified)
+        description: Names of its heavy jobs, space-separated (comma- or newline-separated if a name has spaces), that must have succeeded (with deps_verified)
         type: string
         default: heavy
       deps_paths:

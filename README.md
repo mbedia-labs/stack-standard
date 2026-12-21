@@ -214,7 +214,10 @@ job llama al reutilizable `nightly-deps-check.yml`, que hace:
    no, el output `run` vale `true` y corren los jobs pesados del caller (`heavy`).
 
 Cuenta como prueba un run por `workflow_dispatch` en `stg` del nocturno con todos los jobs de
-`heavy_jobs` en `success`. Un run sin cambios (jobs pesados saltados) no cuenta. La comparación es por
+`heavy_jobs` en `success`. Un run sin cambios (jobs pesados saltados) no cuenta. Si el job llama a un
+workflow reutilizable, sus jobs internos (`heavy / …`) saltados por su propio `if` se aceptan siempre que
+al menos uno termine en `success` y ninguno en otro estado (por ejemplo, los jobs solo de PR de un
+`pr-checks.yml` llamado desde el nocturno). Un job pesado de nivel superior saltado no cuenta. La comparación es por
 contenido: no importa si los commits son antecesores. El script es `scripts/deps-verified.mjs` de este
 repo, en el mismo commit que el workflow fijado (`job.workflow_sha`); sus tests, en
 `scripts/deps-verified.test.mjs`.
@@ -224,7 +227,7 @@ Inputs de `nightly-deps-check.yml`:
 | Input | Por defecto | Qué |
 |---|---|---|
 | `branch` | `stg` | Rama donde corren los tests pesados |
-| `heavy_jobs` | `heavy` | Nombres de los jobs pesados del caller, separados por espacios. Si el job llama a un workflow reutilizable, cuentan todos sus `heavy / …` |
+| `heavy_jobs` | `heavy` | Nombres de los jobs pesados del caller, separados por espacios. Si algún nombre lleva espacios, sepáralos por comas o saltos de línea. Si el job llama a un workflow reutilizable, cuentan todos sus `heavy / …` |
 | `paths` | vacío | Pathspecs de git de los manifiestos; vacío = la lista de arriba |
 | `runs_on` | `ubuntu-latest` | Etiqueta del runner de la comprobación. En un repo privado, la del runner propio |
 

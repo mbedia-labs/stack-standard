@@ -10,7 +10,8 @@
 // Usage: node deps-verified.mjs <sha>
 //   cwd: a full-history checkout of the caller's repo.
 //   env: GH_TOKEN, GH_REPO (owner/repo), DEPS_WORKFLOW (nightly workflow file),
-//        DEPS_BRANCH (default stg), DEPS_JOBS (space-separated heavy job names, default "heavy"),
+//        DEPS_BRANCH (default stg), DEPS_JOBS (heavy job names, default "heavy"; space-separated, or comma/newline-separated
+//        when a name has spaces),
 //        DEPS_PATHS (space-separated git pathspecs, default DEFAULT_PATHS).
 // Exit 0: verified. Exit 1: unverified (reason on stdout). Exit 2: usage or API error.
 
@@ -28,12 +29,21 @@ export const DEFAULT_PATHS = [
 
 /**
  * True when every heavy job name has at least one job in the run and all of them succeeded. A job
- * that calls a reusable workflow shows up as "<name> / <inner job>", so those count under <name>.
+ * that calls a reusable workflow shows up as "<name> / <inner job>", so those count under <name>:
+ * inner jobs skipped by their own `if` (e.g. PR-only jobs of a called pr-checks.yml) are fine as long
+ * as at least one inner job succeeded and none ended otherwise. A skipped top-level job never counts.
  */
 export function heavyGreen(jobs, names) {
+  const ok = (j) => j.conclusion === 'success';
   return names.every((name) => {
-    const own = jobs.filter((j) => j.name === name || j.name.startsWith(`${name} / `));
-    return own.length > 0 && own.every((j) => j.conclusion === 'success');
+    const top = jobs.filter((j) => j.name === name);
+    const inner = jobs.filter((j) => j.name.startsWith(`${name} / `));
+    return (
+      top.length + inner.length > 0 &&
+      top.every(ok) &&
+      inner.every((j) => ok(j) || j.conclusion === 'skipped') &&
+      (inner.length === 0 || inner.some(ok))
+    );
   });
 }
 
@@ -68,7 +78,7 @@ export async function verify({ sha, runs, jobsOf, jobs, paths, cwd }) {
     ok: false,
     reason:
       evidence === 0
-        ? `unverified: no nightly run with green heavy jobs [${jobs.join(' ')}]`
+        ? `unverified: no nightly run with green heavy jobs [${jobs.join(', ')}]`
         : `unverified: dependency manifests of ${sha.slice(0, 7)} differ from every commit a green nightly tested`,
   };
 }
@@ -87,6 +97,10 @@ async function gh(path) {
 
 const words = (s) => (s ?? '').split(/\s+/).filter(Boolean);
 
+/** Job names: comma- or newline-separated when the value has either (names may contain spaces), else space-separated. */
+export const jobNames = (s) =>
+  /[,\n]/.test(s ?? '') ? s.split(/[,\n]/).map((n) => n.trim()).filter(Boolean) : words(s);
+
 async function main() {
   const sha = process.argv[2];
   const { GH_REPO: repo, GH_TOKEN: token, DEPS_WORKFLOW: workflow } = process.env;
@@ -95,7 +109,7 @@ async function main() {
     return 2;
   }
   const branch = process.env.DEPS_BRANCH || 'stg';
-  const jobs = words(process.env.DEPS_JOBS || 'heavy');
+  const jobs = jobNames(process.env.DEPS_JOBS || 'heavy');
   const paths = words(process.env.DEPS_PATHS).length ? words(process.env.DEPS_PATHS) : DEFAULT_PATHS;
   try {
     // shortcut: only the newest 30 successful nightly runs are evidence; enough for a daily nightly.
