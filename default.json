@@ -19,6 +19,8 @@
   "prHourlyLimit": 0,
   "dependencyDashboard": { "enabled": true },
   "platformAutomerge": false,
+  "minimumReleaseAgePackageManagerSync": true,
+  "npm": { "minimumReleaseAgePackageManager": "7 days" },
   "lockFileMaintenance": {
     "enabled": true,
     "automerge": true,
@@ -31,7 +33,7 @@
   },
   "packageRules": [
     {
-      "description": "npm releases wait 7 days (overrides the 3 days of security:minimumReleaseAgeNpm), same as pnpm's minimumReleaseAge. Vulnerability alerts skip it (vulnerabilityAlerts)",
+      "description": "npm releases wait 7 days (overrides the 3 days of security:minimumReleaseAgeNpm), same as pnpm's minimumReleaseAge. Vulnerability alerts skip it (vulnerabilityAlerts). Rule-level values never reach pnpm: minimumReleaseAgePackageManagerSync + npm.minimumReleaseAgePackageManager pass at least 7 days to pnpm, so lock file maintenance cannot lock a younger transitive dependency even if the repo's pnpm-workspace.yaml lacks minimumReleaseAge",
       "matchDatasources": ["npm"],
       "minimumReleaseAge": "7 days"
     },
