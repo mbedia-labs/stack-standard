@@ -348,6 +348,36 @@ corren a la vez. Por eso un job nunca ocupa un puerto fijo del host:
   trustPolicy: no-downgrade
   ```
 
+### `minimumReleaseAge` en el CI y en el lockfile
+
+El valor tiene que estar en el `pnpm-workspace.yaml` del repo. Si solo está en la config global de
+pnpm de una máquina, solo se aplica ahí: el CI y Renovate usan el valor por defecto de pnpm, 1 día, y
+un lockfile con paquetes de 2 a 6 días pasa el CI y falla después en local.
+
+- **CI.** `pnpm install --frozen-lockfile` vuelve a comprobar cada entrada del lockfile contra
+  `minimumReleaseAge` (salvo con `trustLockfile: true`, que no se usa) y falla con
+  `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION`. No hace falta otro script. Para que el CI no pase en
+  silencio si falta el ajuste, cada job que instala lleva antes este step, que lee la config efectiva
+  de pnpm (fichero del repo y variables de entorno):
+
+  ```yaml
+  - name: minimumReleaseAge >= 7 days, lockfile checked
+    run: |
+      [ "$(pnpm config get minimumReleaseAge)" -ge 10080 ] 2>/dev/null && [ "$(pnpm config get trustLockfile)" != true ] ||
+        { echo "::error::pnpm-workspace.yaml needs minimumReleaseAge >= 10080 and no trustLockfile: true"; exit 1; }
+  - run: pnpm install --frozen-lockfile
+  ```
+
+- **Renovate.** El preset activa `minimumReleaseAgePackageManagerSync` con
+  `npm.minimumReleaseAgePackageManager: "7 days"`. Renovate pasa a pnpm
+  `--config.minimum-release-age` con el mayor entre ese valor y el del `pnpm-workspace.yaml`, también
+  en el lock file maintenance, con la versión de pnpm de `packageManager`. Sin eso, el
+  `minimumReleaseAge` de las `packageRules` solo retrasa el PR y no llega a pnpm. Si pnpm no encuentra
+  una versión con 7 días, el PR sale con un error de artefacto que nombra los paquetes.
+- **Al adoptarlo** en un repo cuyo lockfile ya tiene paquetes de menos de 7 días, el CI falla hasta que
+  cumplan la espera (como mucho 7 días) o hasta regenerar el lockfile con la espera puesta
+  (`pnpm clean --lockfile` y `pnpm install`). Nada de `minimumReleaseAgeExclude` para salir del paso.
+
 ### Herramientas de IA de uso local
 
 La espera general es de 7 días. En equipos que adopten la excepción local, `update-stack`

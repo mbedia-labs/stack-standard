@@ -263,6 +263,8 @@ Cada proyecto declara su idioma principal en su `AGENTS.md`.
 - Semgrep en CI para análisis estático. CodeQL no: en repos privados exige GitHub Advanced Security.
 - SBOM con Syft en cada release, en formato CycloneDX JSON (`cyclonedx-json`, fichero `*.cdx.json`).
 - Dependencias con Renovate según el [README](README.md).
+- `minimumReleaseAge: 10080` en el `pnpm-workspace.yaml` del repo, nunca solo en la config global, y el
+  CI lo comprueba antes de instalar (ver [README](README.md#minimumreleaseage-en-el-ci-y-en-el-lockfile)).
 
 ## Versionado y changelog
 
