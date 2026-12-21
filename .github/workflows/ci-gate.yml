@@ -36,16 +36,30 @@ on:
         description: Space-separated branches whose push run counts
         type: string
         default: "stg main"
+      runner:
+        description: >-
+          Runner for the job: a label (e.g. "my-org-ci") or a JSON array of labels
+          (e.g. '["self-hosted","linux"]'). It needs bash, gh and jq
+        type: string
+        default: ubuntu-latest
 
 # No permissions block on purpose: the token keeps what the caller job grants (it can only be
 # lowered here). A contents: read set here would break callers that grant only actions: read.
 
 jobs:
   gate:
-    # GitHub-hosted on purpose: it only calls the GitHub API with gh and jq.
-    runs-on: ubuntu-latest
+    # GitHub-hosted by default. It only calls the GitHub API with gh and jq (checked below).
+    runs-on: ${{ startsWith(inputs.runner, '[') && fromJSON(inputs.runner) || inputs.runner }}
     timeout-minutes: 5
     steps:
+      - name: Check the runner's tools
+        run: |
+          missing=""
+          for t in gh jq; do command -v "${t}" >/dev/null || missing+=" ${t}"; done
+          if [[ -n "${missing}" ]]; then
+            echo "::error title=Runner lacks tools::missing:${missing}. Install them on the runner or call this workflow with runner: ubuntu-latest."
+            exit 1
+          fi
       - name: Require a green CI run for the commit
         env:
           GH_TOKEN: ${{ github.token }}

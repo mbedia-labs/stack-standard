@@ -27,7 +27,7 @@ on:
         type: string
         default: ""
       runs_on:
-        description: Runner label for this job (it needs git and network to api.github.com)
+        description: Runner for this job, a label or a JSON array of labels (it needs git, gh and network to api.github.com)
         type: string
         default: ubuntu-latest
     outputs:
@@ -39,7 +39,7 @@ permissions: {}
 
 jobs:
   detect:
-    runs-on: ${{ inputs.runs_on }}
+    runs-on: ${{ startsWith(inputs.runs_on, '[') && fromJSON(inputs.runs_on) || inputs.runs_on }}
     timeout-minutes: 10
     # The workflow-level permissions: {} would leave the token empty; the caller must grant these too.
     permissions:

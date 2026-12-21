@@ -256,6 +256,9 @@ Cada proyecto declara su idioma principal en su `AGENTS.md`.
   verde (ver [Deploy sin repetir el CI](README.md#deploy-sin-repetir-el-ci)).
 - Los PR de Renovate se saltan los tests pesados (e2e, Playwright); un nocturno los ejecuta en `stg`
   cuando cambian las dependencias (ver [Tests pesados de Renovate, de noche](README.md#tests-pesados-de-renovate-de-noche)).
+- Los workflows reutilizables (promoción, `ci-gate`, nocturno de dependencias) corren en `ubuntu-latest`
+  salvo que el caller pase su runner propio (`runner`, o `runs_on` en el nocturno). Si la cuenta se queda
+  sin minutos de GitHub, se pasa el runner propio (ver [Runner de los workflows reutilizables](README.md#runner-de-los-workflows-reutilizables)).
 
 ## Seguridad
 

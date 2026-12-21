@@ -92,6 +92,7 @@ jobs:
       # release: true                             # tag vX.Y.Z, GitHub Release y CHANGELOG.md (ver Versionado)
       # pass_version: true                        # añade version=vX.Y.Z (requiere release)
       # deps_verified: true                       # exige el nocturno de dependencias (ver Tests pesados de Renovate)
+      # runner: <org>-ci                          # runner propio (ver Runners); por defecto ubuntu-latest
     # secrets:
     #   stg_token: ${{ secrets.STG_TOKEN }}       # solo si stg está protegida (ver Versionado)
 ```
@@ -99,9 +100,7 @@ jobs:
 Fijar siempre por SHA (Renovate lo actualiza con un PR), nunca `@main`. Cada workflow de deploy debe
 aceptar `workflow_dispatch` en `main`.
 
-La promoción corre siempre en `ubuntu-latest`: solo llama a la API de GitHub y usa `gh`, `jq` y `yq`,
-que la imagen de los runners propios no trae. El input `runner` ya no se usa; se ignora para no romper
-a quien aún lo pasa, y se puede quitar del caller.
+La promoción corre en `ubuntu-latest` salvo que se pase `runner` (ver [Runners](#runners)).
 
 Un push hecho con `GITHUB_TOKEN` no dispara workflows, así que la promoción los lanza ella misma. Para
 no redesplegar lo que no ha cambiado, aplica el filtro `on.push.paths` (o `paths-ignore`) de cada
@@ -137,6 +136,7 @@ jobs:
     #   paths: ""                    # globs del filtro paths del deploy (ver abajo); vacío: sin alternativa
     #   sha: ${{ inputs.sha }}       # solo si el deploy despliega inputs.sha (pass_sha); por defecto github.sha
     #   branches: "stg main"         # ramas cuyo push cuenta (por defecto "stg main")
+    #   runner: <org>-ci             # runner propio (ver Runners); por defecto ubuntu-latest
   deploy:
     needs: [ci, ci-gate]
     # Uno de los dos se salta: el deploy corre si el otro está en verde.
@@ -229,7 +229,7 @@ Inputs de `nightly-deps-check.yml`:
 | `branch` | `stg` | Rama donde corren los tests pesados |
 | `heavy_jobs` | `heavy` | Nombres de los jobs pesados del caller, separados por espacios. Si algún nombre lleva espacios, sepáralos por comas o saltos de línea. Si el job llama a un workflow reutilizable, cuentan todos sus `heavy / …` |
 | `paths` | vacío | Pathspecs de git de los manifiestos; vacío = la lista de arriba |
-| `runs_on` | `ubuntu-latest` | Etiqueta del runner de la comprobación. En un repo privado, la del runner propio |
+| `runs_on` | `ubuntu-latest` | Runner de la comprobación: una etiqueta o un array JSON de etiquetas (ver [Runners](#runners)). En un repo privado, el runner propio |
 
 El job necesita `contents: read` y `actions: write` (para lanzar el workflow sobre `stg`). Los jobs
 pesados del caller van en el runner que ya usen en `stg`: el código de `stg` ya pasó la espera de
@@ -297,7 +297,7 @@ commit sí dispara el CI de `stg`.
 | Qué | Dónde |
 |---|---|
 | Jobs de ramas `renovate/*` (el CI de los PRs de Renovate, sin los tests pesados) | GitHub-hosted (`ubuntu-latest`) |
-| La promoción (`promote-stg-to-main`): solo llama a la API de GitHub y necesita `gh` | GitHub-hosted (`ubuntu-latest`), fijado en el workflow reutilizable |
+| La promoción (`promote-stg-to-main`) y `ci-gate`: solo llaman a la API de GitHub | GitHub-hosted (`ubuntu-latest`) por defecto; el input `runner` los lleva al runner propio |
 | Todo lo demás: CI de PRs propios, push a `stg`/`main`, deploys, crons | Self-hosted de la cuenta (`<org>-ci`) |
 | Cualquier job de un repo público | GitHub-hosted (un self-hosted nunca ejecuta código de un repo público) |
 
@@ -311,6 +311,32 @@ runs-on: ${{ startsWith(github.head_ref || github.ref_name, 'renovate/') && 'ubu
 `github.head_ref` es la rama del PR; en push y `workflow_dispatch` vale vacío y se usa `github.ref_name`.
 Si se acaban los minutos de GitHub, el CI de Renovate no arranca y sus PRs se quedan sin fusionar: falla
 cerrado, y el resto del CI sigue en los runners propios.
+
+### Runner de los workflows reutilizables
+
+`promote-stg-to-main.yml` y `ci-gate.yml` aceptan `runner` (`nightly-deps-check.yml`, `runs_on`). Por
+defecto `ubuntu-latest`: quien no lo pasa sigue en GitHub-hosted. Si la cuenta se queda sin minutos de
+GitHub, la promoción y la puerta del deploy no arrancan; con `runner` corren en el runner propio. Admite
+una etiqueta o un array JSON de etiquetas, que se lee con `fromJSON` cuando el valor empieza por `[`:
+
+```yaml
+    with:
+      runner: <org>-ci                          # una etiqueta
+      # runner: '["self-hosted","<org>-ci"]'    # varias: el runner debe tener todas
+```
+
+El runner debe ser Linux y llevar lo que usan los scripts. La promoción y `ci-gate` comprueban `gh`,
+`jq` (y la promoción `git` y `base64`) en su primer paso: si falta alguno, fallan con su nombre antes de
+tocar nada.
+
+| Workflow | Necesita en el runner | Opcional |
+|---|---|---|
+| `ci-gate.yml` | `bash`, `gh`, `jq`, coreutils (`sort`, `tr`, `awk`) | |
+| `promote-stg-to-main.yml` | `bash`, `gh`, `jq`, `git`, `curl`, `tar`, GNU coreutils (`base64 -w0`) | `yq` (mikefarah): sin él, cada deploy se lanza sin aplicar su filtro `paths` |
+| `nightly-deps-check.yml` | `bash`, `gh`, `git` | |
+
+Node (con `deps_verified`) y `git-cliff` (con `release`) los instala el propio workflow, sin `sudo`. El
+runner tiene que estar disponible para el repo que llama (grupo de runners de la organización).
 
 ## CI en runners self-hosted
 
