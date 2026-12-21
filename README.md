@@ -363,8 +363,8 @@ un lockfile con paquetes de 2 a 6 días pasa el CI y falla después en local.
   ```yaml
   - name: minimumReleaseAge >= 7 days, lockfile checked
     run: |
-      test "$(pnpm config get minimumReleaseAge)" -ge 10080
-      test "$(pnpm config get trustLockfile)" != true
+      [ "$(pnpm config get minimumReleaseAge)" -ge 10080 ] 2>/dev/null && [ "$(pnpm config get trustLockfile)" != true ] ||
+        { echo "::error::pnpm-workspace.yaml needs minimumReleaseAge >= 10080 and no trustLockfile: true"; exit 1; }
   - run: pnpm install --frozen-lockfile
   ```
 
