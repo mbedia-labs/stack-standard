@@ -8,8 +8,12 @@ name: CI gate (reusable)
 # workflow_call (ci_workflows: a green push run of any of them counts). If those have a `paths`
 # filter, pass the deploy's filter in `paths`: a commit with no run passes only when no file under
 # those paths changed since the newest green run of an ancestor, so the deployed code already passed.
+# With `pr_jobs` it does something else, for deploys started by a push: it looks for the merged PR that
+# produced the commit and says, in the output pr_verified, whether the PR's CI already passed on the
+# same tree. Any doubt gives 'false', not a failure, and the caller runs its CI as usual.
 # Runs with the CALLER's token and repository, and with the caller job's permissions: actions: read,
-# plus contents: read when `paths` is set (compare API).
+# plus contents: read when `paths` is set (compare API), plus contents: read and pull-requests: read
+# when `pr_jobs` is set.
 # Caller: see README.md ("Deploy sin repetir el CI"). Pin this workflow by SHA, never @main.
 on:
   workflow_call:
@@ -36,12 +40,23 @@ on:
         description: Space-separated branches whose push run counts
         type: string
         default: "stg main"
+      pr_jobs:
+        description: >-
+          Names of the CI jobs, one per line, that must have succeeded (not skipped) in the PR run of
+          ci_workflow. A name also covers its matrix jobs ("name (…)") and the jobs of a reusable
+          workflow it calls ("name / …"). Set: only reports pr_verified. Empty: the push run check
+        type: string
+        default: ""
       runner:
         description: >-
           Runner for the job: a label (e.g. "my-org-ci") or a JSON array of labels
           (e.g. '["self-hosted","linux"]'). It needs bash, gh and jq
         type: string
         default: ubuntu-latest
+    outputs:
+      pr_verified:
+        description: With pr_jobs, 'true' if the PR's CI passed on the same tree, else 'false'. Compare with != 'true'
+        value: ${{ jobs.gate.outputs.pr_verified }}
 
 # No permissions block on purpose: the token keeps what the caller job grants (it can only be
 # lowered here). A contents: read set here would break callers that grant only actions: read.
@@ -51,6 +66,8 @@ jobs:
     # GitHub-hosted by default. It only calls the GitHub API with gh and jq (checked below).
     runs-on: ${{ startsWith(inputs.runner, '[') && fromJSON(inputs.runner) || inputs.runner }}
     timeout-minutes: 5
+    outputs:
+      pr_verified: ${{ steps.pr.outputs.pr_verified }}
     steps:
       - name: Check the runner's tools
         run: |
@@ -60,7 +77,70 @@ jobs:
             echo "::error title=Runner lacks tools::missing:${missing}. Install them on the runner or call this workflow with runner: ubuntu-latest."
             exit 1
           fi
+      - name: Look for a green PR run of the same tree
+        id: pr
+        if: inputs.pr_jobs != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CI_WORKFLOW: ${{ inputs.ci_workflow }}
+          PR_JOBS: ${{ inputs.pr_jobs }}
+          SHA: ${{ inputs.sha || github.sha }}
+        run: |
+          # No -e: every failure must end in no(), so the caller runs its CI instead of getting a red gate.
+          set -uo pipefail
+          no() {
+            echo "::notice title=CI needed::${SHA:0:7}: $1. Running the CI."
+            echo "pr_verified=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          api="repos/${GH_REPO}"
+
+          # shortcut: only the 100 most recently updated closed PRs; the one just merged is among them.
+          pr=$(gh api "${api}/pulls?state=closed&sort=updated&direction=desc&per_page=100" \
+            | jq -r --arg c "${SHA}" 'first(.[] | select(.merged_at != null and .merge_commit_sha == $c)) | "\(.number) \(.head.sha)"') \
+            || no "cannot list the pull requests (pull-requests: read missing?)"
+          [[ -n "${pr}" ]] || no "no merged PR produced this commit"
+          read -r number head <<<"${pr}"
+
+          # The newest run decides: an older green one does not make up for a red or pending one.
+          run=$(gh api "${api}/actions/workflows/${CI_WORKFLOW}/runs?event=pull_request&head_sha=${head}&per_page=100" \
+            | jq -r '.workflow_runs | max_by(.created_at) // empty
+              | "\(.id) \(.status) \(.conclusion // "-") \(.display_title | capture("^(?<m>[0-9a-f]{40})( |$)").m // "-")"') \
+            || no "cannot read the ${CI_WORKFLOW} runs of PR #${number}"
+          [[ -n "${run}" ]] || no "PR #${number} has no ${CI_WORKFLOW} run for its last commit"
+          read -r id status conclusion tested <<<"${run}"
+          [[ "${status}" == "completed" && "${conclusion}" == "success" ]] \
+            || no "${CI_WORKFLOW} run ${id} of PR #${number} is ${conclusion}/${status}"
+
+          [[ "${tested}" != "-" ]] || no "the run-name of ${CI_WORKFLOW} run ${id} does not start with github.sha"
+
+          # A PR run tests a merge of the head into the base of that moment (github.sha), but the API
+          # only reports the head. The head's tree is not proof of what was tested, so compare the tree
+          # of the merge commit the run declares in its run-name.
+          tested_tree=$(gh api "${api}/git/commits/${tested}" \
+            | jq -r --arg h "${head}" 'select(.parents[1].sha == $h) | .tree.sha') \
+            || no "cannot read the commit tested by run ${id} (contents: read missing?)"
+          [[ -n "${tested_tree}" ]] || no "run ${id} does not declare a merge commit of PR #${number}"
+          tree=$(gh api "${api}/git/commits/${SHA}" | jq -r .tree.sha) || no "cannot read the commit"
+          [[ "${tree}" == "${tested_tree}" ]] \
+            || no "its content is not what PR #${number} tested (the base branch changed after run ${id})"
+
+          bad=$(gh api --paginate "${api}/actions/runs/${id}/jobs?filter=latest&per_page=100" \
+            | jq -rs --arg names "${PR_JOBS}" '
+              [.[].jobs[]] as $jobs
+              | [$names | splits("\n") | gsub("^\\s+|\\s+$"; "") | select(length > 0)]
+              | if length == 0 then "pr_jobs is blank" else
+                  [.[] as $n | [$jobs[] | select(.name == $n or (.name | startswith($n + " (") or startswith($n + " / "))) | .conclusion // "pending"]
+                    | if length == 0 then "\($n)=missing" else (map(select(. != "success")) | unique[] | "\($n)=\(.)") end]
+                  | join(", ")
+                end') || no "cannot read the jobs of run ${id}"
+          [[ -z "${bad}" ]] || no "required jobs did not all succeed in run ${id} of PR #${number}: ${bad}"
+
+          echo "PR #${number} passed ${CI_WORKFLOW} (run ${id}) on the same tree ${tree:0:7}: no need to repeat it."
+          echo "pr_verified=true" >> "$GITHUB_OUTPUT"
       - name: Require a green CI run for the commit
+        if: inputs.pr_jobs == ''
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
