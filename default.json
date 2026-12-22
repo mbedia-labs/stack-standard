@@ -33,14 +33,19 @@
   },
   "packageRules": [
     {
-      "description": "npm releases wait 7 days (overrides the 3 days of security:minimumReleaseAgeNpm), same as pnpm's minimumReleaseAge. Vulnerability alerts skip it (vulnerabilityAlerts). Rule-level values never reach pnpm: minimumReleaseAgePackageManagerSync + npm.minimumReleaseAgePackageManager pass at least 7 days to pnpm, so lock file maintenance cannot lock a younger transitive dependency even if the repo's pnpm-workspace.yaml lacks minimumReleaseAge",
-      "matchDatasources": ["npm"],
+      "description": "Every release waits 7 days, whatever its datasource (npm, GitHub Actions, Docker, Node...). For npm it overrides the 3 days of security:minimumReleaseAgeNpm and matches pnpm's minimumReleaseAge. Releases without a date (ghcr.io, mcr.microsoft.com, quay.io...) stay under Pending Status Checks on the Dependency Dashboard until a human ticks them. Never set minimumReleaseAgeBehaviour to timestamp-optional: if the Docker Hub API fails, its tags come without dates and would skip the wait. Vulnerability alerts skip it (vulnerabilityAlerts). Rule-level values never reach pnpm: minimumReleaseAgePackageManagerSync + npm.minimumReleaseAgePackageManager pass at least 7 days to pnpm, so lock file maintenance cannot lock a younger transitive dependency even if the repo's pnpm-workspace.yaml lacks minimumReleaseAge",
+      "matchPackageNames": ["*"],
       "minimumReleaseAge": "7 days"
     },
     {
-      "description": "All non-major npm updates (including digest pins) in one PR, automerged into stg once CI passes",
+      "description": "Pinning a digest for the first time does not wait: it freezes what the tag in use already resolves to, and waiting would leave it unpinned",
+      "matchUpdateTypes": ["pinDigest"],
+      "minimumReleaseAge": null
+    },
+    {
+      "description": "All non-major npm updates (including pins) in one PR, automerged into stg once CI passes",
       "matchManagers": ["npm"],
-      "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest", "digest"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest"],
       "groupName": "all non-major dependencies",
       "groupSlug": "all-non-major",
       "automerge": true
@@ -48,7 +53,7 @@
     {
       "description": "GitHub Actions (SHA-pinned with tag comment) in one PR, automerged once CI passes",
       "matchManagers": ["github-actions"],
-      "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest", "digest"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest"],
       "groupName": "github actions",
       "groupSlug": "github-actions",
       "automerge": true
@@ -64,8 +69,14 @@
     {
       "description": "Docker images (Dockerfile, docker-compose): non-major updates automerged into stg once CI passes, one PR per image",
       "matchManagers": ["dockerfile", "docker-compose"],
-      "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest", "digest"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest"],
       "automerge": true
+    },
+    {
+      "description": "New digest for the same tag: one PR per dependency once the tag is 7 days old, always merged by a human. An action digest that changes under a fixed tag means the tag was moved, and its date does not show it. Renovate also keeps renovate/stability-days pending on digest updates (they carry no date), which would block the automerge of a whole group. Must stay after the rules that group and automerge",
+      "matchUpdateTypes": ["digest"],
+      "groupName": null,
+      "automerge": false
     },
     {
       "description": "Majors are always reviewed by a human and open no PR (and run no CI) until approved on the Dependency Dashboard",

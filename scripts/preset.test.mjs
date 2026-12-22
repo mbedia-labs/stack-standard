@@ -12,7 +12,27 @@ test('Renovate passes at least 7 days to pnpm, lock file maintenance included', 
   assert.ok(days(preset.npm?.minimumReleaseAgePackageManager) >= 7);
 });
 
-test('npm updates wait at least 7 days', () => {
-  const rule = preset.packageRules.find((r) => r.matchDatasources?.includes('npm') && 'minimumReleaseAge' in r);
-  assert.ok(days(rule.minimumReleaseAge) >= 7);
+test('every datasource waits at least 7 days; only the first digest pin skips it', () => {
+  const [general, ...others] = preset.packageRules.filter((r) => 'minimumReleaseAge' in r);
+  assert.deepEqual(Object.keys(general).filter((k) => k.startsWith('match')), ['matchPackageNames']);
+  assert.deepEqual(general.matchPackageNames, ['*']);
+  assert.ok(days(general.minimumReleaseAge) >= 7);
+  assert.deepEqual(others.map((r) => [r.matchUpdateTypes, r.minimumReleaseAge]), [[['pinDigest'], null]]);
+});
+
+test('releases without a date are held, not let through', () => {
+  assert.ok(!preset.packageRules.some((r) => 'minimumReleaseAgeBehaviour' in r));
+  assert.ok(!('minimumReleaseAgeBehaviour' in preset));
+});
+
+test('digest updates never automerge nor join a group', () => {
+  const i = preset.packageRules.findIndex((r) => r.matchUpdateTypes?.length === 1 && r.matchUpdateTypes[0] === 'digest');
+  assert.equal(preset.packageRules[i].automerge, false);
+  assert.equal(preset.packageRules[i].groupName, null);
+  assert.ok(i > preset.packageRules.findLastIndex((r) => r.automerge === true || r.groupName));
+});
+
+test('vulnerability alerts skip the wait and are never automerged', () => {
+  assert.equal(preset.vulnerabilityAlerts.minimumReleaseAge, null);
+  assert.equal(preset.vulnerabilityAlerts.automerge, false);
 });
