@@ -180,7 +180,97 @@ antes. Un run del commit pendiente o en rojo falla siempre, sin buscar antecesor
 ```
 
 El job `gate` no declara permisos: usa los que le da el job que lo llama. Con `actions: read` basta
-sin `paths`; con `paths` hace falta también `contents: read`.
+sin `paths`; con `paths` hace falta también `contents: read`; con `pr_jobs` (siguiente apartado),
+`contents: read` y `pull-requests: read`.
+
+#### Push a `stg`: no repetir el CI que ya pasó la PR
+
+Opcional. Con `pr_jobs`, `ci-gate.yml` hace otra cosa: en un push, busca la PR fusionada que produjo el
+commit y dice en su salida `pr_verified` si el CI de esa PR ya pasó sobre el mismo contenido. Si es
+`'true'`, el deploy no repite el CI. Con cualquier otro resultado, el CI completo corre como siempre.
+
+`pr_verified` es `'true'` solo si se cumple todo:
+
+- una PR fusionada tiene ese commit como resultado (merge commit, squash o rebase);
+- la ejecución más reciente de `ci_workflow` para el último commit de la PR terminó en verde;
+- el árbol (tree SHA) del commit es idéntico al del commit de fusión que probó esa ejecución;
+- cada job de `pr_jobs` corrió y acabó en `success`. Uno saltado no vale: es lo que pasa con los jobs
+  pesados en una PR de solo Markdown.
+
+Sin PR, con otro árbol, con la ejecución pendiente, en rojo o ausente, o con un error de la API, da
+`'false'` y un aviso con el motivo; el job no falla.
+
+**Condición de uso:** la rama tiene que estar al día con `stg` al fusionar; si no, se repite el CI. En
+detalle, basta con que `stg` no haya cambiado desde la última ejecución del CI de la PR. Si otra PR
+entró en medio, el contenido fusionado no lo probó nadie y el CI corre.
+
+El CI (`ci.yml`) declara qué commit probó. La API solo da la cabeza de la PR, no la fusión que se
+probó, y comparar con la cabeza no basta: `stg` pudo tener un cambio durante el CI y revertirlo antes
+de fusionar. El SHA va al principio de `run-name`:
+
+```yaml
+name: CI
+run-name: ${{ github.sha }} ${{ github.event.pull_request.title }}
+on:
+  pull_request:
+  workflow_call:
+```
+
+Los jobs deben usar el checkout por defecto (`actions/checkout` sin `ref`), que es ese commit.
+
+En cada deploy que corre en el push:
+
+```yaml
+jobs:
+  pr-ci:
+    if: github.event_name == 'push'
+    permissions:
+      actions: read                  # ejecuciones y jobs del CI de la PR
+      contents: read                 # árboles de los commits
+      pull-requests: read            # la PR que produjo el commit
+    uses: mbedia-labs/stack-standard/.github/workflows/ci-gate.yml@<sha> # vX.Y.Z
+    with:
+      ci_workflow: ci.yml            # el que corre en pull_request
+      pr_jobs: |                     # uno por línea: todos los que el CI ejecutaría en el push
+        lint
+        test
+        e2e
+  ci:
+    needs: pr-ci
+    # != 'true': si pr-ci falla o no responde, el CI corre.
+    if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && needs.pr-ci.outputs.pr_verified != 'true' }}
+    uses: ./.github/workflows/ci.yml
+  ci-gate:                           # promoción o lanzamiento manual: igual que arriba
+    if: github.event_name == 'workflow_dispatch'
+    permissions:
+      actions: read
+      contents: read
+    uses: mbedia-labs/stack-standard/.github/workflows/ci-gate.yml@<sha> # vX.Y.Z
+    with:
+      ci_workflows: deploy.yml deploy-web.yml
+      paths: |
+        apps/api/**
+  deploy:
+    needs: [pr-ci, ci, ci-gate]
+    if: ${{ !cancelled() && (needs.pr-ci.outputs.pr_verified == 'true' || needs.ci.result == 'success' || needs.ci-gate.result == 'success') }}
+    # …
+  smoke:
+    needs: deploy
+    # Sin una función de estado se saltaría: el success() implícito mira también los jobs anteriores
+    # a deploy, y ahí siempre hay alguno saltado.
+    if: ${{ !cancelled() && needs.deploy.result == 'success' }}
+    # …
+```
+
+- `pr_jobs` lleva los nombres que muestra la pestaña Actions en la ejecución de la PR. Un nombre cubre
+  también los jobs de su matriz (`test` cubre `test (1)` y `test (2)`) y los del workflow que llama
+  (`e2e` cubre `e2e / run`), y todos deben estar en `success`. Si la matriz pone su propio nombre
+  (`name: Test ${{ matrix.shard }}`), va una línea por job. Un job que falte en la lista y se salte en
+  la PR no se detecta: la lista tiene que estar completa.
+- Un job que en la PR prueba menos que en el push (por ejemplo, solo lo afectado) sigue contando como
+  `success`: no lo pongas en esta vía si esa diferencia importa.
+- La promoción no cambia. Un deploy a `stg` que se saltó el CI por esta vía termina en verde, y ese
+  push es el que buscan la promoción y `ci-gate`.
 
 ## Tests pesados de Renovate, de noche
 
