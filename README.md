@@ -18,7 +18,7 @@ documentación): [PROYECTOS.md](PROYECTOS.md). Cómo trabaja un agente en una ej
 
 | Cuándo | Qué |
 |---|---|
-| Lunes antes de las 5:00 (Europe/Madrid) | Renovate abre un PR agrupado con minor, patch, pin y digest contra `stg`. Si el CI pasa, se fusiona solo en la siguiente ejecución de Renovate (el mismo lunes). Igual con el runtime de Node y las imágenes Docker (un PR por imagen). Los mayores no abren PR: esperan aprobación en el Dependency Dashboard (ver [Mayores](#mayores)). |
+| Lunes antes de las 5:00 (Europe/Madrid) | Renovate abre un PR agrupado con minor, patch y pin contra `stg`, solo con versiones de 7 días o más (ver [Espera de 7 días](#espera-de-7-días)). Si el CI pasa, se fusiona solo en la siguiente ejecución de Renovate (el mismo lunes). Igual con las GitHub Actions, el runtime de Node y las imágenes Docker (un PR por imagen). Un digest nuevo para el mismo tag va en su propio PR y lo fusiona una persona. Los mayores no abren PR: esperan aprobación en el Dependency Dashboard (ver [Mayores](#mayores)). |
 | Jueves 06:00 UTC | `promote-stg-to-main` hace fast-forward de `main` al commit más reciente de `stg` con todo en verde y lanza el deploy de producción. Si `main` ha divergido (hotfix), falla y avisa. |
 
 La promoción lleva a producción **todo** lo que está en verde en `stg`, no solo las dependencias.
@@ -31,6 +31,31 @@ Con `rebaseWhen: conflicted`, un PR en verde no se vuelve a probar si `stg` camb
 hay conflicto. Dos PRs fusionados seguidos pueden no haberse probado juntos: lo detecta el CI del push
 a `stg`, y la promoción nunca lleva a producción un commit de `stg` en rojo. Un PR en rojo se queda
 abierto hasta que cambia (versión nueva, conflicto o rebase pedido en el PR).
+
+## Espera de 7 días
+
+Renovate no propone ninguna versión con menos de 7 días, venga de donde venga: npm, GitHub Actions,
+imágenes Docker, Node o cualquier otro origen. Las versiones que aún esperan salen en
+*Pending Status Checks* del Dependency Dashboard. No frenan a las demás de su grupo: el PR sale con las
+que ya cumplen y, si la última versión es reciente, propone la más nueva que tenga 7 días.
+
+| Caso | Qué hace Renovate | Qué hacer |
+|---|---|---|
+| Versión nueva en npm, GitHub, Docker Hub o Node | Espera 7 días y después sigue el ciclo normal. | Nada. |
+| Digest nuevo del mismo tag | Espera 7 días desde la fecha del tag y abre un PR propio, sin fusión automática. | Revisarlo y fusionarlo a mano. El check `renovate/stability-days` se queda pendiente aunque la espera se haya cumplido, porque Renovate no guarda la fecha de los digests. |
+| Primer digest de un tag que ya se usa (`pinDigest`) | No espera: congela lo que el tag ya descarga hoy. Esperar lo dejaría sin fijar más tiempo. | Nada. |
+| Registro sin fechas (ghcr.io, mcr.microsoft.com, quay.io y casi todos menos Docker Hub) | Retiene la versión sin plazo. | Mirar la fecha en la página del proyecto o del registro. Si tiene 7 días, marcar su casilla en *Pending Status Checks*: Renovate abre el PR y lo fusiona una persona. |
+| Tag sin versión (`latest`, `alpine`) o que se publica cada pocos días (`3`, `26-alpine`) | El digest queda retenido, a veces para siempre: en Docker Hub cada publicación del tag reinicia la cuenta. | Usar un tag con versión exacta (ver [Imágenes Docker](#imágenes-docker)). |
+| Alerta de seguridad | No espera. | Revisar el PR (ver [Ciclo semanal](#ciclo-semanal)). |
+
+Lo que la espera no detecta: un **tag de una action movido** a otro commit. La fecha es la de la release
+o la del commit, no la del momento en que se movió el tag. Como las actions van fijadas por SHA, el
+cambio llega como un PR de digest. Si el comentario lleva la versión exacta (`# v7.0.1`), ese PR significa
+que alguien ha movido el tag: no fusionarlo sin saber por qué. Con un tag de major (`# v7`) es lo normal
+en cada versión, así que conviene escribir siempre la versión exacta.
+
+No usar `minimumReleaseAgeBehaviour: "timestamp-optional"` en ningún repo: las versiones sin fecha
+pasarían sin espera, también las de Docker Hub cuando falla su API.
 
 ## Mayores
 
@@ -455,6 +480,7 @@ corren a la vez. Por eso un job nunca ocupa un puerto fijo del host:
 - Node 26 LTS: `.nvmrc` = `26`, `engines.node` = `>=26`, `node-version-file: .nvmrc` en CI, `FROM node:26-*` en Docker. El salto de mayor se aprueba en el Dependency Dashboard y llega como PR manual; `engines.node` se sube a mano en ese mismo PR.
 - pnpm es el único gestor: `packageManager: pnpm@<última>`. Nada de npm, npx, yarn ni bun. La config de pnpm va en `pnpm-workspace.yaml`.
 - En los proyectos, pnpm y Renovate mantienen `minimumReleaseAge` en 7 días para paquetes npm.
+  Renovate la aplica también al resto de dependencias (ver [Espera de 7 días](#espera-de-7-días)).
   Las [alertas de seguridad](#ciclo-semanal) de Renovate pueden abrir un PR antes.
 - `pnpm-workspace.yaml` lleva siempre:
 
@@ -526,7 +552,9 @@ Toda imagen que se despliega sale de un fichero que Renovate lee, con versión e
   aviso y Renovate no tiene versión con la que comparar.
 - El `FROM` apunta al registro de origen (Docker Hub, ghcr.io), no a un mirror: Renovate consulta
   las versiones ahí.
-- El digest lo añade y mantiene Renovate (`docker:pinDigests`).
+- El digest lo añade y mantiene Renovate (`docker:pinDigests`). En ghcr.io, mcr.microsoft.com y otros
+  registros sin fechas, las versiones nuevas esperan a que una persona las apruebe en el Dependency
+  Dashboard (ver [Espera de 7 días](#espera-de-7-días)).
 
 Servicios de infraestructura sin staging (solo `main`): el CI del PR arranca la imagen nueva y
 comprueba que responde (smoke test). Es la puerta del automerge, porque fusionar despliega a
