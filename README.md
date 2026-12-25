@@ -293,9 +293,71 @@ jobs:
   (`name: Test ${{ matrix.shard }}`), va una línea por job. Un job que falte en la lista y se salte en
   la PR no se detecta: la lista tiene que estar completa.
 - Un job que en la PR prueba menos que en el push (por ejemplo, solo lo afectado) sigue contando como
-  `success`: no lo pongas en esta vía si esa diferencia importa.
+  `success`. Quitarlo de `pr_jobs` no lo arregla: lo que no está en la lista no se comprueba. Si esa
+  diferencia importa, haz lo mismo que con las PR de Renovate (siguiente apartado).
 - La promoción no cambia. Un deploy a `stg` que se saltó el CI por esta vía termina en verde, y ese
   push es el que buscan la promoción y `ci-gate`.
+
+##### PR de Renovate sin los tests pesados
+
+Las PR de Renovate se saltan los tests pesados (ver [En el CI de los PR](#en-el-ci-de-los-pr)). Lo que
+ve `ci-gate` depende de dónde esté el `if`:
+
+- **En el job:** queda `skipped`. Si está en `pr_jobs`, `pr_verified` es `'false'` y el push ejecuta el
+  CI completo.
+- **En los steps:** el job acaba en `success` sin haberlos ejecutado. `pr_verified` es `'true'` y el push
+  despliega sin que nadie los haya pasado. Ese push en verde también le vale a la promoción, salvo con
+  `deps_verified: true`.
+
+Para evitarlo, pon el `if` en el job. Si los tests pesados comparten job con otros, añade al CI un job
+con el mismo `if` que solo sirva de señal, y su nombre a `pr_jobs`:
+
+```yaml
+  heavy-ran:                         # skipped cuando no corren los tests pesados
+    if: ${{ !startsWith(github.head_ref || github.ref_name, 'renovate/') }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Esta ejecución incluye los tests pesados"
+```
+
+La alternativa es excluir esas PR en el `if` de `pr-ci`: si se salta, `pr_verified` queda vacío y el CI
+corre. Es más frágil: en el push `github.head_ref` está vacío y `github.ref_name` es `stg`, así que hay
+que reconocerlas por el autor o el mensaje del commit, que dependen de cómo se fusionó. Si no reconoce
+una, se despliega sin los tests pesados.
+
+#### Que un deploy antiguo no pise a uno nuevo
+
+Un push que se salta el CI despliega en minutos. Uno anterior con el CI completo puede seguir en marcha,
+desplegar después y dejar en `stg` código viejo. Cada workflow de deploy lleva un grupo de `concurrency`
+en el nivel superior, fuera de `jobs`:
+
+```yaml
+concurrency:
+  group: deploy-api-${{ github.ref }}   # un nombre distinto por workflow de deploy
+  cancel-in-progress: false
+```
+
+Ponerlo solo en el job `deploy` no sirve: el push antiguo entra en el grupo al acabar su CI, cuando el
+nuevo ya ha desplegado. El CI que se llama con `workflow_call` no puede usar el mismo grupo: ahí
+`github.workflow` es el nombre del workflow de deploy, y las mayúsculas no distinguen grupos.
+
+| `cancel-in-progress` | Ejecución en marcha | Push nuevo |
+|---|---|---|
+| `false` (por defecto) | Termina, y despliega si su CI pasa | Espera a que acabe y despliega después |
+| `true` | Se cancela, aunque esté a mitad del deploy | Empieza cuando la anterior se ha cancelado |
+
+Usa `false` si cortar un deploy a medias puede dejar el entorno roto (por ejemplo, con migraciones). En
+los dos casos solo puede haber una ejecución en cola: si llega otra, la que esperaba se cancela y la nueva
+ocupa su sitio. No se pierde código, porque el último push incluye los anteriores. `queue: max` guarda
+hasta 100 en cola y no se puede combinar con `cancel-in-progress: true`; aquí no hace falta.
+
+El grupo ordena por llegada, no por antigüedad del commit, y GitHub no garantiza el orden. **Relanzar a
+mano un push antiguo** usa su commit original y lo despliega encima del nuevo. Para cerrarlo, el job
+`deploy` comprueba, justo antes de desplegar, si otra ejecución del mismo workflow y rama con un
+`run_number` mayor ya desplegó en verde, y en ese caso falla. `run_number` no cambia al relanzar; la
+fecha de inicio sí. La comprobación no ve una ejecución más nueva que el relanzamiento haya cancelado
+antes de desplegar: en ese caso, relanza la más nueva. Para volver a una versión anterior, revierte el
+commit en `stg`.
 
 ## Tests pesados de Renovate, de noche
 
@@ -315,6 +377,9 @@ if: ${{ !startsWith(github.head_ref || github.ref_name, 'renovate/') }}
 Un step saltado deja el job en verde, y un job saltado por su `if` cuenta como superado en los checks
 obligatorios, así que el automerge de Renovate no se bloquea. Lint, typecheck, unitarios, build y
 auditorías siguen en los PR de Renovate.
+
+Si el deploy usa `pr_jobs`, un step saltado no basta: ver
+[PR de Renovate sin los tests pesados](#pr-de-renovate-sin-los-tests-pesados).
 
 ### El nocturno
 
