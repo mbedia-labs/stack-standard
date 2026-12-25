@@ -352,12 +352,23 @@ ocupa su sitio. No se pierde código, porque el último push incluye los anterio
 hasta 100 en cola y no se puede combinar con `cancel-in-progress: true`; aquí no hace falta.
 
 El grupo ordena por llegada, no por antigüedad del commit, y GitHub no garantiza el orden. **Relanzar a
-mano un push antiguo** usa su commit original y lo despliega encima del nuevo. Para cerrarlo, el job
-`deploy` comprueba, justo antes de desplegar, si otra ejecución del mismo workflow y rama con un
+mano un push antiguo** usa su commit original y lo despliega encima del nuevo. Para cerrarlo, cada job que
+despliega comprueba, justo antes de hacerlo, si otra ejecución del mismo workflow y rama con un
 `run_number` mayor ya desplegó en verde, y en ese caso falla. `run_number` no cambia al relanzar; la
-fecha de inicio sí. La comprobación no ve una ejecución más nueva que el relanzamiento haya cancelado
-antes de desplegar: en ese caso, relanza la más nueva. Para volver a una versión anterior, revierte el
-commit en `stg`.
+fecha de inicio sí.
+
+La comprobación va dentro de cada job que despliega o deshace un despliegue, no en uno solo ni en un job
+previo: «Re-run failed jobs» solo repite los jobs fallidos y los que dependen de ellos. Un job que ya pasó
+no se repite y conserva sus outputs, así que su comprobación sería la del intento anterior. En los jobs que
+deshacen, solo si `github.run_attempt > 1`: al relanzar, pueden deshacer el despliegue de una ejecución más
+nueva. En el primer intento el grupo impide que otra despliegue entre medias, y un fallo de la comprobación
+dejaría sin deshacer un despliegue roto. Ese job solo debe correr si su ejecución llegó a desplegar.
+
+La comprobación solo cuenta ejecuciones en verde. No ve una más nueva que desplegó y acabó en rojo (por
+ejemplo, porque falló la verificación posterior), ni una que el relanzamiento canceló antes de desplegar.
+Antes de relanzar una antigua, mira si hay alguna más nueva en rojo o cancelada. Si la hay, no relances la
+antigua: relanza la más nueva o sube un commit que lo arregle. Para volver a una versión anterior, revierte
+el commit en `stg`.
 
 ## Tests pesados de Renovate, de noche
 
