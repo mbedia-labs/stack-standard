@@ -159,6 +159,33 @@ spikes. En repos con GSD se activa `workflow.tdd_mode`.
   actual, sube cuando mejora y nunca baja. Cada contexto que pasa a hexagonal hereda el 90%.
 - Opcional: mutation testing semanal con Stryker sobre `domain`.
 
+### Tests con Codex
+
+Claude escribe los tests básicos con el código, con el test primero. Al final de cada fase o cambio
+grande, Codex completa los que falten:
+
+- Solo añade tests, no cambia el código de producción. Si un test descubre un fallo, lo deja indicado.
+- El worker de Claude revisa el diff, pasa los tests y hace el commit.
+- Un test sirve si comprueba comportamiento, no si solo sube el porcentaje.
+
+Codex escribe solo en ese workspace. Desde la raíz del worktree, con las dependencias instaladas
+(comprobado con Codex CLI 0.179.0 en macOS):
+
+```bash
+mkdir -p node_modules/.tmp
+TMPDIR="$PWD/node_modules/.tmp" codex exec --sandbox workspace-write \
+  -c 'approval_policy="never"' \
+  -c sandbox_workspace_write.exclude_slash_tmp=true \
+  -c sandbox_workspace_write.exclude_tmpdir_env_var=true \
+  -c model_reasoning_effort=high \
+  "<qué cambió, qué comportamiento falta por probar y cómo se pasan los tests>" </dev/null
+```
+
+Sin las dos opciones `exclude_*`, `workspace-write` también deja escribir en `/tmp` y `$TMPDIR`; por eso
+los temporales van a `node_modules/.tmp`. El sandbox limita los comandos de shell, no los servidores MCP
+que tenga configurados Codex. El effort es el de
+[Configuración de GSD](AUTONOMOUS-RUN.md#configuración-de-gsd).
+
 ## Observabilidad
 
 **Sentry** para errores, en backend y frontend, dentro del plan gratuito:

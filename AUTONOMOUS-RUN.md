@@ -6,6 +6,16 @@ de un repo a otro son datos (comandos, entornos, proyecto de Kaneo) y viven en s
 secciones fijas de [Documentación](PROYECTOS.md#documentación). Complementa a [PROYECTOS.md](PROYECTOS.md),
 que sigue siendo la referencia de cómo se construye el código.
 
+## Cuándo se usa GSD
+
+Vale para todo trabajo de un agente, también con el propietario delante:
+
+| Trabajo | Cómo |
+|---|---|
+| Función grande (varios PR o sesiones) | Fase completa. |
+| Arreglo que toca datos, cobros, permisos o comportamiento | `/gsd-quick`, con [revisión de Codex](#revisión). |
+| Textos, CI y dependencias | Encargo suelto con PR. Si una dependencia mayor obliga a adaptar código, `/gsd-quick`. |
+
 ## Comando
 
 ```text
@@ -62,7 +72,8 @@ nunca lleva cambios sin commitear.
    con interfaz pasa antes por `/gsd-ui-phase`.
 3. **Planificación** siempre con `gsd-plan-review-convergence` y Codex. Si los planes ya existen, la
    convergencia solo los revisa: se corrige lo que marca el revisor, sin replanificar desde cero.
-4. **Ejecución** con TDD donde el estándar lo exige: primero el test que falla.
+4. **Ejecución** con TDD donde el estándar lo exige: primero el test que falla. Al terminar, Codex
+   completa los tests que falten ([Tests con Codex](PROYECTOS.md#tests-con-codex)).
 5. **Puertas locales:** las de «Comandos» en `AGENTS.md`, con el código generado al día
    (`git diff --exit-code`). Todas en verde antes de abrir el PR.
 6. **Revisión:** `/gsd-code-review` con Codex y corrección automática, después `/gsd-secure-phase` y
@@ -145,9 +156,12 @@ Cada regla se puede comprobar en el diff, en el CI o en los artefactos de la fas
 
 ### Revisión
 
-6. **Revisión de Codex con evidencia.** Un informe de la lane de Codex que no cita código (fichero y
-   línea) cuenta como fallido: se repite y, si vuelve a pasar, la fase se bloquea. Codex corrobora; el
-   revisor interno también revisa siempre, y una lane que dice que no ha cubierto todo no despeja nada.
+6. **Revisión de Codex con evidencia.** Codex revisa los planes y el código, por GSD (`--codex`) o con
+   el envoltorio de revisión que describa el repo, con el effort de
+   [Configuración de GSD](#configuración-de-gsd). El resultado queda anotado en el PR o en los ficheros
+   de revisión. Un informe de la lane de Codex que no cita código (fichero y línea) cuenta como
+   fallido: se repite y, si vuelve a pasar, la fase se bloquea. Codex corrobora; el revisor interno
+   también revisa siempre, y una lane que dice que no ha cubierto todo no despeja nada.
 7. **Artefactos honestos.** Nunca se fuerza `status: passed`, `status: validated` ni
    `nyquist_compliant: true`. Una verificación `human_needed` se queda así hasta que el propietario hace
    la comprobación: anotarla no la aprueba, y la tarea de Kaneo no pasa a Done.
