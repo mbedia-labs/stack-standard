@@ -16,6 +16,9 @@ Vale para todo trabajo de un agente, también con el propietario delante:
 | Arreglo que toca datos, cobros, permisos o comportamiento | `/gsd-quick`, con [revisión de Codex](#revisión). |
 | Textos, CI y dependencias | Encargo suelto con PR. Si una dependencia mayor obliga a adaptar código, `/gsd-quick`. |
 
+Lo que va fuera de una fase también lleva su tarea en Kaneo: ver
+[Trabajo fuera de una fase](#trabajo-fuera-de-una-fase).
+
 ## Comando
 
 ```text
@@ -95,14 +98,32 @@ nunca lleva cambios sin commitear.
 Kaneo es el gestor de tareas de todos los repos. El proyecto de cada repo está en «Gestor de tareas»
 de su `AGENTS.md`. Las tareas se escriben en español, para que las entienda alguien de producto.
 
+- **Quién:** la sesión principal o el bot que encarga el trabajo. Los ejecutores no tienen acceso a
+  Kaneo: lo que haya que anotar lo cuentan en su informe.
+- **Done**, solo cuando el cambio está en producción y comprobado.
+- **Nunca secretos ni datos personales** en una tarea o un comentario (reglas 10 y 11).
+- Si Kaneo no responde, se anota en `## Needs Human` (fuera de una fase, en el informe) y se sigue.
+
+### Fases
+
 - Una tarea padre por fase, `Fase NN — <slug del directorio de la fase>`, y una subtarea por
   requisito de la fase. Nunca tareas por plan ni dos padres para la misma fase. Si ROADMAP ya las
   lista, se reutilizan.
 - ROADMAP lleva `**Kaneo**: <ids>` en la fase, y la primera línea de cada PLAN.md, `Kaneo: <id>`.
 - Estados: al planificar, **Todo**; al ejecutar, **In Progress**; al fusionar en `stg`, un comentario
-  con el PR; **Done**, solo cuando el cambio está en producción.
-- Los ejecutores no tienen acceso a Kaneo: las tareas las mueve la sesión principal. Si Kaneo no
-  responde, se anota en `## Needs Human` y se sigue.
+  con el PR.
+
+### Trabajo fuera de una fase
+
+- **Todo arreglo, incidencia o problema encontrado tiene su tarea**, también lo que va por
+  `/gsd-quick` o por encargo suelto. Antes de crearla se busca si ya existe. Quedan fuera los PR de
+  Renovate que se fusionan solos y los cambios de texto mínimos.
+- **La tarea dice** qué pasa, qué hay que hacer y cuándo se da por hecha, en palabras de producto.
+- **Se comenta en el momento:** al empezar, al bloquearse (con el motivo) y al fusionar en `stg` (con
+  el PR). Si el estado cambia, se actualiza también la descripción: no basta con el comentario.
+- **Lo que no se va a hacer** se cancela con el motivo, no se borra.
+- **Un problema que aparece durante otro trabajo** y no se arregla allí tiene su propia tarea antes de
+  cerrar ese trabajo. Dentro de una fase va al [registro de deudas](#registro-de-deudas-windows).
 
 ## Registro de deudas (WINDOWS)
 
@@ -115,8 +136,8 @@ de su `AGENTS.md`. Las tareas se escriben en español, para que las entienda alg
   - `waived`, con motivo, si no se puede arreglar nunca;
   - `promoted → <tarea>`, si pasa a trabajo planificado;
   - abierta, si sigue pendiente y su descripción es exacta.
-- **WINDOWS es la bandeja de entrada y Kaneo lleva lo planificado:** cuando una fase coge una entrada,
-  se crea o reutiliza su tarea en Kaneo y la entrada se cierra con
+- **En una fase, WINDOWS es la bandeja de entrada y Kaneo lleva lo planificado:** cuando una fase o un
+  arreglo suelto coge una entrada, se crea o reutiliza su tarea en Kaneo y la entrada se cierra con
   `gsd-tools windows waive <id> "promoted → <tarea>"`. Solo la sesión principal promueve.
 - **Nunca se edita a mano**, ni en un conflicto de merge: se toma el lado de `stg` y se vuelven a
   añadir las propias con `windows append`, renumerando las referencias.
