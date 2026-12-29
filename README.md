@@ -4,8 +4,8 @@ Estándar común para todos mis repos (en cualquier organización): ramas, ciclo
 Renovate, Node y pnpm. Este repo es la única fuente de verdad; los repos solo lo referencian.
 
 Cómo se construye cada proyecto (arquitectura, tests, observabilidad, calidad, seguridad, versionado y
-documentación): [PROYECTOS.md](PROYECTOS.md). Cómo trabaja un agente en una ejecución autónoma de GSD:
-[AUTONOMOUS-RUN.md](AUTONOMOUS-RUN.md).
+documentación): [PROYECTOS.md](PROYECTOS.md). Cuándo se usa GSD y cómo trabaja un agente en una
+ejecución autónoma: [AUTONOMOUS-RUN.md](AUTONOMOUS-RUN.md).
 
 ## Ramas
 
@@ -62,7 +62,8 @@ pasarían sin espera, también las de Docker Hub cuando falla su API.
 Los mayores (también el de Node) no abren PR ni gastan CI hasta que se aprueban marcando su casilla en
 la sección *Pending Approval* del Dependency Dashboard del repo. Al aprobarlo, Renovate abre el PR y
 nunca lo fusiona solo. Cerrar un PR de Renovate sin fusionarlo hace que ignore esa versión: para
-descartarlo, mejor dejarlo sin aprobar.
+descartarlo, mejor dejarlo sin aprobar. Si un mayor obliga a adaptar código, ver
+[Cuándo se usa GSD](AUTONOMOUS-RUN.md#cuándo-se-usa-gsd).
 
 TypeScript no pasa de 6.x (`allowedVersions: "<7"`) hasta que typescript-eslint soporte TS 7.0
 ([typescript-eslint#10940](https://github.com/typescript-eslint/typescript-eslint/issues/10940)).

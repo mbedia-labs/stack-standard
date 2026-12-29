@@ -159,6 +159,31 @@ spikes. En repos con GSD se activa `workflow.tdd_mode`.
   actual, sube cuando mejora y nunca baja. Cada contexto que pasa a hexagonal hereda el 90%.
 - Opcional: mutation testing semanal con Stryker sobre `domain`.
 
+### Tests con Codex
+
+Claude escribe los tests básicos con el código, con el test primero. Al final de cada fase o cambio
+grande, Codex completa los que falten:
+
+- Solo añade tests, no cambia el código de producción. Si un test descubre un fallo, lo deja indicado.
+- El worker de Claude revisa los tests, los pasa, arregla los fallos que descubran y hace el commit.
+- Un test sirve si comprueba comportamiento, no si solo sube el porcentaje.
+
+Se lanza con el envoltorio `codex-coverage`, desde el worktree de la fase y con todo confirmado en git:
+
+```bash
+codex-coverage --effort medium -o <informe>.md < encargo.md   # medium o high
+```
+
+- **Encargo:** SHA base, ficheros de la fase, cómo se escriben los tests en el repo (con uno de ejemplo)
+  y los comportamientos sin cubrir, sacados del informe de cobertura. Fuera del worktree, igual que el
+  informe: el envoltorio exige el worktree limpio.
+- **Permisos:** Codex escribe solo en ese worktree y en `$TMPDIR`, sin red y sin commits. Sí puede leer
+  fuera.
+- **Código de salida 3:** Codex ha tocado algo que no es un test. El envoltorio lista los ficheros y no
+  deshace nada: lo decide el worker.
+- Codex no pasa los tests: se lo prohíbe el encargo, no el sandbox.
+- Una sola ejecución por worktree a la vez.
+
 ## Observabilidad
 
 **Sentry** para errores, en backend y frontend, dentro del plan gratuito:
