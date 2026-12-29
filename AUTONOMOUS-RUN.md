@@ -159,8 +159,9 @@ Cada regla se puede comprobar en el diff, en el CI o en los artefactos de la fas
 6. **Revisión de Codex con evidencia.** Codex revisa los planes y el código, por GSD (`--codex`) o con
    el envoltorio `codex-review`, con el effort de [Configuración de GSD](#configuración-de-gsd). El
    resultado queda anotado en el PR o en los ficheros de revisión. Un informe de la lane de Codex que
-   no cita código (fichero y línea) cuenta como fallido: se repite y, si vuelve a pasar, la fase se bloquea. Codex corrobora; el revisor interno
-   también revisa siempre, y una lane que dice que no ha cubierto todo no despeja nada.
+   no cita código (fichero y línea) cuenta como fallido: se repite y, si vuelve a pasar, la
+   fase se bloquea. Codex corrobora; el revisor interno también revisa siempre, y una lane que dice que
+   no ha cubierto todo no despeja nada.
 7. **Artefactos honestos.** Nunca se fuerza `status: passed`, `status: validated` ni
    `nyquist_compliant: true`. Una verificación `human_needed` se queda así hasta que el propietario hace
    la comprobación: anotarla no la aprueba, y la tarea de Kaneo no pasa a Done.
