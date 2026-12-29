@@ -165,26 +165,24 @@ Claude escribe los tests básicos con el código, con el test primero. Al final 
 grande, Codex completa los que falten:
 
 - Solo añade tests, no cambia el código de producción. Si un test descubre un fallo, lo deja indicado.
-- El worker de Claude revisa el diff, pasa los tests y hace el commit.
+- El worker de Claude revisa los tests, los pasa, arregla los fallos que descubran y hace el commit.
 - Un test sirve si comprueba comportamiento, no si solo sube el porcentaje.
 
-Codex escribe solo en ese workspace. Desde la raíz del worktree, con las dependencias instaladas
-(comprobado con Codex CLI 0.179.0 en macOS):
+Se lanza con el envoltorio `codex-coverage`, desde el worktree de la fase y con todo confirmado en git:
 
 ```bash
-mkdir -p node_modules/.tmp
-TMPDIR="$PWD/node_modules/.tmp" codex exec --sandbox workspace-write \
-  -c 'approval_policy="never"' \
-  -c sandbox_workspace_write.exclude_slash_tmp=true \
-  -c sandbox_workspace_write.exclude_tmpdir_env_var=true \
-  -c model_reasoning_effort=high \
-  "<qué cambió, qué comportamiento falta por probar y cómo se pasan los tests>" </dev/null
+codex-coverage --effort medium -o <informe>.md < encargo.md   # medium o high
 ```
 
-Sin las dos opciones `exclude_*`, `workspace-write` también deja escribir en `/tmp` y `$TMPDIR`; por eso
-los temporales van a `node_modules/.tmp`. El sandbox limita los comandos de shell, no los servidores MCP
-que tenga configurados Codex. El effort es el de
-[Configuración de GSD](AUTONOMOUS-RUN.md#configuración-de-gsd).
+- **Encargo:** SHA base, ficheros de la fase, cómo se escriben los tests en el repo (con uno de ejemplo)
+  y los comportamientos sin cubrir, sacados del informe de cobertura. Fuera del worktree, igual que el
+  informe: el envoltorio exige el worktree limpio.
+- **Permisos:** Codex escribe solo en ese worktree y en `$TMPDIR`, sin red y sin commits. Sí puede leer
+  fuera.
+- **Código de salida 3:** Codex ha tocado algo que no es un test. El envoltorio lista los ficheros y no
+  deshace nada: lo decide el worker.
+- Codex no pasa los tests: se lo prohíbe el encargo, no el sandbox.
+- Una sola ejecución por worktree a la vez.
 
 ## Observabilidad
 
