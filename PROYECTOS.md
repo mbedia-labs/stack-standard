@@ -181,6 +181,11 @@ codex-coverage --effort medium -o <informe>.md < encargo.md   # medium o high
   fuera.
 - **Código de salida 3:** Codex ha tocado algo que no es un test. El envoltorio lista los ficheros y no
   deshace nada: lo decide el worker.
+- **Código de salida 4:** Codex no ha escrito ningún test. El motivo está en su respuesta, y el worker
+  decide: repetir con un encargo más concreto o darlo por cubierto.
+- **Aviso sin código de error propio:** si Codex cambia o borra líneas de tests que ya existían, el
+  envoltorio lista los ficheros y el worker los revisa antes del commit. Con el código 3 este aviso no
+  sale: hay que mirar también los tests.
 - Codex no pasa los tests: se lo prohíbe el encargo, no el sandbox.
 - Una sola ejecución por worktree a la vez.
 
