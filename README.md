@@ -219,7 +219,8 @@ commit y dice en su salida `pr_verified` si el CI de esa PR ya pasó sobre el mi
 
 - una PR fusionada tiene ese commit como resultado (merge commit, squash o rebase);
 - la ejecución más reciente de `ci_workflow` para el último commit de la PR terminó en verde;
-- el árbol (tree SHA) del commit es idéntico al del commit de fusión que probó esa ejecución;
+- el árbol (tree SHA) del commit es idéntico al del commit de fusión que probó esa ejecución, o solo
+  cambian ficheros de `pr_ignore_paths` (ver [más abajo](#ficheros-que-no-obligan-a-repetir-el-ci));
 - cada job de `pr_jobs` corrió y acabó en `success`. Uno saltado no vale: es lo que pasa con los jobs
   pesados en una PR de solo Markdown.
 
@@ -228,7 +229,8 @@ Sin PR, con otro árbol, con la ejecución pendiente, en rojo o ausente, o con u
 
 **Condición de uso:** la rama tiene que estar al día con `stg` al fusionar; si no, se repite el CI. En
 detalle, basta con que `stg` no haya cambiado desde la última ejecución del CI de la PR. Si otra PR
-entró en medio, el contenido fusionado no lo probó nadie y el CI corre.
+entró en medio, el contenido fusionado no lo probó nadie y el CI corre. La única excepción son los
+ficheros de `pr_ignore_paths`.
 
 El CI (`ci.yml`) declara qué commit probó. La API solo da la cabeza de la PR, no la fusión que se
 probó, y comparar con la cabeza no basta: `stg` pudo tener un cambio durante el CI y revertirlo antes
@@ -298,6 +300,35 @@ jobs:
   diferencia importa, haz lo mismo que con las PR de Renovate (siguiente apartado).
 - La promoción no cambia. Un deploy a `stg` que se saltó el CI por esta vía termina en verde, y ese
   push es el que buscan la promoción y `ci-gate`.
+
+##### Ficheros que no obligan a repetir el CI
+
+Con `release: true`, cada promoción deja en `stg` un commit que solo toca `CHANGELOG.md`. Las PR cuyo CI
+ya había empezado dejan de tener el mismo árbol que `stg` al fusionarse, y el deploy repite el CI entero.
+`pr_ignore_paths` lo evita:
+
+```yaml
+    with:
+      ci_workflow: ci.yml
+      pr_jobs: |
+        lint
+        test
+      pr_ignore_paths: CHANGELOG.md  # vacío por defecto: los árboles deben ser idénticos
+```
+
+- Son rutas exactas de fichero desde la raíz, separadas por espacios o líneas. No admite comodines
+  (`*`, `?`, `[`): con uno, `pr_verified` es siempre `'false'` y el aviso lo dice. Una ruta con espacios
+  no se puede poner.
+- Se comparan los dos árboles completos: ficheros añadidos, borrados y cambios de contenido, modo o tipo.
+  Si cambia un solo fichero fuera de la lista, el CI corre y el aviso lo nombra. Renombrar un fichero
+  desde o hacia `CHANGELOG.md` cuenta como cambio del otro fichero, que también tendría que estar en la
+  lista.
+- Lo demás se exige igual: la ejecución más reciente en verde y los jobs de `pr_jobs` en `success`.
+- Si la API falla o devuelve un árbol cortado (`truncated`, en repos muy grandes), el CI corre.
+
+**Límite:** los cambios en esos ficheros se despliegan sin pasar el CI, tampoco el formato ni gitleaks.
+Pon solo ficheros que no afecten a la compilación ni a los tests. Si la web muestra el `CHANGELOG.md` o
+un test lo lee, no lo pongas.
 
 ##### PR de Renovate sin los tests pesados
 
