@@ -10,7 +10,8 @@ name: CI gate (reusable)
 # those paths changed since the newest green run of an ancestor, so the deployed code already passed.
 # With `pr_jobs` it does something else, for deploys started by a push: it looks for the merged PR that
 # produced the commit and says, in the output pr_verified, whether the PR's CI already passed on the
-# same tree. Any doubt gives 'false', not a failure, and the caller runs its CI as usual.
+# same tree (or one that differs only in `pr_ignore_paths`). Any doubt gives 'false', not a failure, and
+# the caller runs its CI as usual.
 # Runs with the CALLER's token and repository, and with the caller job's permissions: actions: read,
 # plus contents: read when `paths` is set (compare API), plus contents: read and pull-requests: read
 # when `pr_jobs` is set.
@@ -47,6 +48,13 @@ on:
           workflow it calls ("name / …"). Set: only reports pr_verified. Empty: the push run check
         type: string
         default: ""
+      pr_ignore_paths:
+        description: >-
+          With pr_jobs: whitespace-separated exact file paths, no wildcards, that may differ between the
+          tree the PR tested and the deployed one (e.g. CHANGELOG.md). They deploy without passing the CI.
+          Empty: the trees must be identical
+        type: string
+        default: ""
       runner:
         description: >-
           Runner for the job: a label (e.g. "my-org-ci") or a JSON array of labels
@@ -55,7 +63,7 @@ on:
         default: ubuntu-latest
     outputs:
       pr_verified:
-        description: With pr_jobs, 'true' if the PR's CI passed on the same tree, else 'false'. Compare with != 'true'
+        description: With pr_jobs, 'true' if the PR's CI passed on the same tree (see pr_ignore_paths), else 'false'. Compare with != 'true'
         value: ${{ jobs.gate.outputs.pr_verified }}
 
 # No permissions block on purpose: the token keeps what the caller job grants (it can only be
@@ -85,6 +93,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           CI_WORKFLOW: ${{ inputs.ci_workflow }}
           PR_JOBS: ${{ inputs.pr_jobs }}
+          IGNORE: ${{ inputs.pr_ignore_paths }}
           SHA: ${{ inputs.sha || github.sha }}
         run: |
           # No -e: every failure must end in no(), so the caller runs its CI instead of getting a red gate.
@@ -95,6 +104,7 @@ jobs:
             exit 0
           }
           api="repos/${GH_REPO}"
+          [[ "${IGNORE}" != *['*?[']* ]] || no "pr_ignore_paths takes exact file paths, not wildcards"
 
           # shortcut: only the 100 most recently updated closed PRs; the one just merged is among them.
           pr=$(gh api "${api}/pulls?state=closed&sort=updated&direction=desc&per_page=100" \
@@ -123,8 +133,32 @@ jobs:
             || no "cannot read the commit tested by run ${id} (contents: read missing?)"
           [[ -n "${tested_tree}" ]] || no "run ${id} does not declare a merge commit of PR #${number}"
           tree=$(gh api "${api}/git/commits/${SHA}" | jq -r .tree.sha) || no "cannot read the commit"
-          [[ "${tree}" == "${tested_tree}" ]] \
-            || no "its content is not what PR #${number} tested (the base branch changed after run ${id})"
+          same="the same tree ${tree:0:7}"
+          if [[ "${tree}" != "${tested_tree}" ]]; then
+            changed="its content is not what PR #${number} tested (the base branch changed after run ${id})"
+            [[ -n "${IGNORE//[[:space:]]/}" ]] || no "${changed}"
+            # Both full trees, not the compare API: that one starts at the merge base and hides changes.
+            # Names are printed as JSON: a line break in one must not start a workflow command.
+            extra=$({ gh api "${api}/git/trees/${tested_tree}?recursive=1" && gh api "${api}/git/trees/${tree}?recursive=1"; } \
+              | jq -rs --arg ignore "${IGNORE}" --arg shas "${tested_tree} ${tree}" '
+                if map(.sha) != ($shas | split(" ")) or any(.[]; .truncated != false or (.tree | length) == 0
+                  or any(.tree[]; [.path, .mode, .type, .sha] | all(type == "string") | not)
+                  or (.tree | length) != (.tree | map(.path) | unique | length))
+                then error("incomplete tree") else . end
+                | map(reduce .tree[] as $e ({}; .[$e.path] = [$e.mode, $e.type, $e.sha])) as [$a, $b]
+                | def dir: [$a[.], $b[.]] | all(. == null or .[1] == "tree");
+                [$a + $b | keys[] | select($a[.] != $b[.])] as $diff
+                | [$diff[] | select(dir | not)] as $files
+                | if $files == [] then error("trees differ but no file does") else . end
+                | ($files - [$ignore | splits("\\s+")]) as $left
+                # A changed directory with no changed file under it means the listing is not complete.
+                | if $left != [] then $left else
+                    [$diff[] | select(dir) | select(. as $d | any($files[]; startswith($d + "/")) | not)] end
+                | (.[:10] | map(tojson) | join(", ")) + (if length > 10 then " and \(length - 10) more" else "" end)') \
+              || no "${changed}, and the two trees cannot be compared (API error or truncated tree)"
+            [[ -z "${extra}" ]] || no "${changed}; changed outside pr_ignore_paths: ${extra}"
+            same="a tree that differs from ${tree:0:7} only in pr_ignore_paths"
+          fi
 
           bad=$(gh api --paginate "${api}/actions/runs/${id}/jobs?filter=latest&per_page=100" \
             | jq -rs --arg names "${PR_JOBS}" '
@@ -137,7 +171,7 @@ jobs:
                 end') || no "cannot read the jobs of run ${id}"
           [[ -z "${bad}" ]] || no "required jobs did not all succeed in run ${id} of PR #${number}: ${bad}"
 
-          echo "PR #${number} passed ${CI_WORKFLOW} (run ${id}) on the same tree ${tree:0:7}: no need to repeat it."
+          echo "PR #${number} passed ${CI_WORKFLOW} (run ${id}) on ${same}: no need to repeat it."
           echo "pr_verified=true" >> "$GITHUB_OUTPUT"
       - name: Require a green CI run for the commit
         if: inputs.pr_jobs == ''
